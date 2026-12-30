@@ -1,14 +1,25 @@
 import {
   AgeBucket,
+  CampaignPaceEntry,
+  CampaignPaceSummary,
   DurationBucket,
   GameEntry,
+  LengthRatingBucket,
   LibraryAnalytics,
   MonthlyActivityItem,
+  MonthlyStreakSummary,
+  MultiEntryTitleItem,
+  PartialDate,
+  PlatformEraYear,
   PlatformSummaryItem,
   PlaystyleBucket,
+  PlaytimeConcentration,
   PrimaryStatus,
   RatingBucket,
+  SeasonalMonthItem,
+  ShelfToStartBucket,
   StatusSummaryItem,
+  StorefrontSummaryItem,
   YearlyTimelineItem,
 } from '../types/hltb';
 
@@ -36,6 +47,31 @@ const MONTH_LABELS = [
   'Dec',
 ];
 
+const MS_PER_DAY = 86_400_000;
+
+function fullPartialDateToMs(date: PartialDate): number | null {
+  if (date.precision !== 'full' || !date.year || !date.month || !date.day) {
+    return null;
+  }
+  return Date.UTC(date.year, date.month - 1, date.day);
+}
+
+function medianOf(sortedNumbers: number[]): number | null {
+  if (sortedNumbers.length === 0) return null;
+  const mid = Math.floor(sortedNumbers.length / 2);
+  if (sortedNumbers.length % 2 === 1) {
+    return sortedNumbers[mid];
+  }
+  return (sortedNumbers[mid - 1] + sortedNumbers[mid]) / 2;
+}
+
+function averageScoreOf(list: GameEntry[]): number | null {
+  const rated = list.filter((g) => g.reviewScore !== null);
+  if (rated.length === 0) return null;
+  const total = rated.reduce((sum, g) => sum + (g.reviewScore ?? 0), 0);
+  return Math.round((total / rated.length) * 10) / 10;
+}
+
 export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
   const totalEntries = games.length;
   const uniqueTitles = new Set(games.map((g) => g.title.toLowerCase())).size;
@@ -60,10 +96,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
   const ratedGames = games.filter((g) => g.reviewScore !== null);
   const ratedCount = ratedGames.length;
   const unratedCount = totalEntries - ratedCount;
-  const averageRating =
-    ratedCount > 0
-      ? Math.round((ratedGames.reduce((sum, g) => sum + (g.reviewScore ?? 0), 0) / ratedCount) * 10) / 10
-      : null;
+  const averageRating = averageScoreOf(games);
 
   // Status breakdown (mutually exclusive primaryStatus + rawFlagCount for transparency)
   const rawFlagCountFor = (status: PrimaryStatus): number => {
@@ -94,7 +127,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     };
   });
 
-  // Platform breakdown
+  // Platform breakdown (including finish rate)
   const platformMap = new Map<string, GameEntry[]>();
   for (const g of games) {
     const list = platformMap.get(g.platform) ?? [];
@@ -104,21 +137,20 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
 
   const platformBreakdown: PlatformSummaryItem[] = Array.from(platformMap.entries())
     .map(([platform, list]) => {
-      const rated = list.filter((g) => g.reviewScore !== null);
-      const avg =
-        rated.length > 0
-          ? Math.round((rated.reduce((s, g) => s + (g.reviewScore ?? 0), 0) / rated.length) * 10) / 10
-          : null;
+      const comp = list.filter((g) => g.flags.completed).length;
+      const ret = list.filter((g) => g.primaryStatus === 'Retired').length;
+      const decided = comp + ret;
       return {
         platform,
         totalGames: list.length,
-        completedGames: list.filter((g) => g.flags.completed).length,
-        retiredGames: list.filter((g) => g.primaryStatus === 'Retired').length,
+        completedGames: comp,
+        retiredGames: ret,
         pausedGames: list.filter((g) => g.primaryStatus === 'Paused').length,
         backlogGames: list.filter((g) => g.primaryStatus === 'Backlog').length,
         totalSeconds: list.reduce((s, g) => s + g.effectivePlaytimeSeconds, 0),
-        ratedCount: rated.length,
-        averageRating: avg,
+        ratedCount: list.filter((g) => g.reviewScore !== null).length,
+        averageRating: averageScoreOf(list),
+        finishRatePercent: decided > 0 ? Math.round((comp / decided) * 1000) / 10 : null,
       };
     })
     .sort((a, b) => b.totalGames - a.totalGames);
@@ -144,10 +176,162 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
       return b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds;
     });
 
-  // Yearly timeline
-  const yearSet = new Set<number>();
-  const completedByYear = new Map<number, { count: number; seconds: number }>();
+  // Length vs. Rating sweet spot + Short Gems & Long Slogs
+  const lengthRatingDefs: Array<{ id: string; label: string; minH: number; maxH: number }> = [
+    { id: 'under5', label: '< 5h', minH: 0, maxH: 5 },
+    { id: '5-15', label: '5–15h', minH: 5, maxH: 15 },
+    { id: '15-40', label: '15–40h', minH: 15, maxH: 40 },
+    { id: '40-80', label: '40–80h', minH: 40, maxH: 80 },
+    { id: '80plus', label: '80h+', minH: 80, maxH: Number.POSITIVE_INFINITY },
+  ];
+
+  const timedGames = games.filter((g) => g.effectivePlaytimeSeconds > 0);
+  const lengthVsRatingBuckets: LengthRatingBucket[] = lengthRatingDefs.map((def) => {
+    const matches = timedGames.filter((g) => {
+      const h = g.effectivePlaytimeSeconds / 3600;
+      return h >= def.minH && h < def.maxH;
+    });
+    const rated = matches.filter((g) => g.reviewScore !== null);
+    return {
+      id: def.id,
+      label: def.label,
+      count: matches.length,
+      ratedCount: rated.length,
+      averageRating: averageScoreOf(matches),
+      totalSeconds: matches.reduce((s, g) => s + g.effectivePlaytimeSeconds, 0),
+    };
+  });
+
+  const shortGems = [...ratedGames]
+    .filter(
+      (g) =>
+        g.effectivePlaytimeSeconds > 0 &&
+        g.effectivePlaytimeSeconds <= 12 * 3600 &&
+        (g.reviewScore ?? 0) >= 80
+    )
+    .sort((a, b) => {
+      if ((b.reviewScore ?? 0) !== (a.reviewScore ?? 0)) {
+        return (b.reviewScore ?? 0) - (a.reviewScore ?? 0);
+      }
+      return a.effectivePlaytimeSeconds - b.effectivePlaytimeSeconds;
+    })
+    .slice(0, 8);
+
+  const longSlogs = [...ratedGames]
+    .filter(
+      (g) =>
+        g.effectivePlaytimeSeconds >= 10 * 3600 &&
+        (g.reviewScore ?? 100) <= 50
+    )
+    .sort((a, b) => {
+      if ((a.reviewScore ?? 100) !== (b.reviewScore ?? 100)) {
+        return (a.reviewScore ?? 100) - (b.reviewScore ?? 100);
+      }
+      return b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds;
+    })
+    .slice(0, 8);
+
+  // Playtime concentration (Pareto / Top-Heavy Index) + Marathon Leaderboard
+  const sortedByPlaytime = [...timedGames].sort(
+    (a, b) => b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds
+  );
+  const sumTopN = (n: number) =>
+    sortedByPlaytime.slice(0, n).reduce((s, g) => s + g.effectivePlaytimeSeconds, 0);
+
+  const top10Seconds = sumTopN(10);
+  const top25Seconds = sumTopN(25);
+  const top50Seconds = sumTopN(50);
+  const sortedPlaytimeAsc = sortedByPlaytime
+    .map((g) => g.effectivePlaytimeSeconds)
+    .reverse();
+
+  const playtimeConcentration: PlaytimeConcentration = {
+    timedGameCount: sortedByPlaytime.length,
+    top10SharePercent:
+      totalPlaytimeSeconds > 0 ? Math.round((top10Seconds / totalPlaytimeSeconds) * 1000) / 10 : 0,
+    top25SharePercent:
+      totalPlaytimeSeconds > 0 ? Math.round((top25Seconds / totalPlaytimeSeconds) * 1000) / 10 : 0,
+    top50SharePercent:
+      totalPlaytimeSeconds > 0 ? Math.round((top50Seconds / totalPlaytimeSeconds) * 1000) / 10 : 0,
+    top10Hours: Math.round(top10Seconds / 3600),
+    medianSeconds: Math.round(medianOf(sortedPlaytimeAsc) ?? 0),
+    averageSeconds:
+      sortedByPlaytime.length > 0
+        ? Math.round(totalPlaytimeSeconds / sortedByPlaytime.length)
+        : 0,
+    marathonGames: sortedByPlaytime.slice(0, 8),
+  };
+
+  // Replays & Multi-Entry Titles
+  const titleGroups = new Map<string, GameEntry[]>();
+  for (const g of games) {
+    const key = g.title.trim().toLowerCase();
+    const list = titleGroups.get(key) ?? [];
+    list.push(g);
+    titleGroups.set(key, list);
+  }
+
+  const multiEntryTitles: MultiEntryTitleItem[] = Array.from(titleGroups.values())
+    .filter((entries) => entries.length >= 2 || entries.some((e) => e.flags.replay))
+    .map((entries) => {
+      const platforms = Array.from(new Set(entries.map((e) => e.platform)));
+      const scores = entries
+        .map((e) => e.reviewScore)
+        .filter((s): s is number => s !== null);
+      return {
+        title: entries[0].title,
+        entryCount: entries.length,
+        hasReplayFlag: entries.some((e) => e.flags.replay),
+        platforms,
+        totalSeconds: entries.reduce((s, e) => s + e.effectivePlaytimeSeconds, 0),
+        completedCount: entries.filter((e) => e.flags.completed).length,
+        highestScore: scores.length > 0 ? Math.max(...scores) : null,
+        entries,
+      };
+    })
+    .sort((a, b) => {
+      if (b.totalSeconds !== a.totalSeconds) return b.totalSeconds - a.totalSeconds;
+      return b.entryCount - a.entryCount;
+    });
+
+  // Storefront breakdown (only populated storefronts)
+  const storefrontMap = new Map<string, GameEntry[]>();
+  for (const g of games) {
+    const store = g.storefront.trim();
+    if (!store) continue;
+    const list = storefrontMap.get(store) ?? [];
+    list.push(g);
+    storefrontMap.set(store, list);
+  }
+
+  const storefrontBreakdown: StorefrontSummaryItem[] = Array.from(storefrontMap.entries())
+    .map(([storefront, list]) => {
+      const comp = list.filter((g) => g.flags.completed).length;
+      const ret = list.filter((g) => g.primaryStatus === 'Retired').length;
+      const decided = comp + ret;
+      return {
+        storefront,
+        totalGames: list.length,
+        completedGames: comp,
+        retiredGames: ret,
+        totalSeconds: list.reduce((s, g) => s + g.effectivePlaytimeSeconds, 0),
+        finishRatePercent: decided > 0 ? Math.round((comp / decided) * 1000) / 10 : null,
+        averageRating: averageScoreOf(list),
+      };
+    })
+    .sort((a, b) => b.totalGames - a.totalGames);
+
+  // Yearly timeline (completions, hours, avg score) + Burn Rate (added vs cleared)
+  const completionYearSet = new Set<number>();
+  const burnYearSet = new Set<number>();
+  const completedByYear = new Map<
+    number,
+    { count: number; seconds: number; ratingSum: number; ratedCount: number }
+  >();
   const addedByYear = new Map<number, number>();
+  const retiredByYear = new Map<number, number>();
+  const clearedCompletedByYear = new Map<number, number>();
+
   let partialCompletionDateCount = 0;
   let undatedCompletedCount = 0;
 
@@ -155,40 +339,320 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     if (g.addedTimestamp) {
       const addedYear = new Date(g.addedTimestamp).getUTCFullYear();
       addedByYear.set(addedYear, (addedByYear.get(addedYear) ?? 0) + 1);
+      burnYearSet.add(addedYear);
+    }
+
+    if (g.primaryStatus === 'Retired' && g.updatedTimestamp) {
+      const retYear = new Date(g.updatedTimestamp).getUTCFullYear();
+      retiredByYear.set(retYear, (retiredByYear.get(retYear) ?? 0) + 1);
+      burnYearSet.add(retYear);
     }
 
     if (g.flags.completed) {
       if (g.completionDate.year) {
         const y = g.completionDate.year;
-        yearSet.add(y);
-        const cur = completedByYear.get(y) ?? { count: 0, seconds: 0 };
+        completionYearSet.add(y);
+        burnYearSet.add(y);
+        clearedCompletedByYear.set(y, (clearedCompletedByYear.get(y) ?? 0) + 1);
+
+        const cur = completedByYear.get(y) ?? {
+          count: 0,
+          seconds: 0,
+          ratingSum: 0,
+          ratedCount: 0,
+        };
         cur.count += 1;
         cur.seconds += g.effectivePlaytimeSeconds;
+        if (g.reviewScore !== null) {
+          cur.ratingSum += g.reviewScore;
+          cur.ratedCount += 1;
+        }
         completedByYear.set(y, cur);
+
         if (g.completionDate.precision !== 'full') {
           partialCompletionDateCount += 1;
         }
       } else {
         undatedCompletedCount += 1;
+        if (g.updatedTimestamp) {
+          const fallbackYear = new Date(g.updatedTimestamp).getUTCFullYear();
+          clearedCompletedByYear.set(
+            fallbackYear,
+            (clearedCompletedByYear.get(fallbackYear) ?? 0) + 1
+          );
+          burnYearSet.add(fallbackYear);
+        }
       }
     }
   }
 
-  const sortedYears = Array.from(yearSet).sort((a, b) => a - b);
-  let runningTotal = 0;
-  const yearlyTimeline: YearlyTimelineItem[] = sortedYears.map((year) => {
-    const entry = completedByYear.get(year) ?? { count: 0, seconds: 0 };
-    runningTotal += entry.count;
+  const buildYearItem = (year: number, cumulativeCompleted: number): YearlyTimelineItem => {
+    const entry = completedByYear.get(year) ?? {
+      count: 0,
+      seconds: 0,
+      ratingSum: 0,
+      ratedCount: 0,
+    };
+    const addedCount = addedByYear.get(year) ?? 0;
+    const retiredCount = retiredByYear.get(year) ?? 0;
+    const clearedComp = clearedCompletedByYear.get(year) ?? entry.count;
+    const clearedCount = clearedComp + retiredCount;
     return {
       year,
       completedCount: entry.count,
       completedSeconds: entry.seconds,
-      addedCount: addedByYear.get(year) ?? 0,
-      cumulativeCompleted: runningTotal,
+      addedCount,
+      retiredCount,
+      clearedCount,
+      netBacklogDelta: addedCount - clearedCount,
+      ratedCount: entry.ratedCount,
+      averageRating:
+        entry.ratedCount > 0
+          ? Math.round((entry.ratingSum / entry.ratedCount) * 10) / 10
+          : null,
+      cumulativeCompleted,
+    };
+  };
+
+  const sortedCompletionYears = Array.from(completionYearSet).sort((a, b) => a - b);
+  let runningTotal = 0;
+  const yearlyTimeline: YearlyTimelineItem[] = sortedCompletionYears.map((year) => {
+    const entry = completedByYear.get(year);
+    runningTotal += entry?.count ?? 0;
+    return buildYearItem(year, runningTotal);
+  });
+
+  const sortedBurnYears = Array.from(burnYearSet)
+    .filter((y) => (addedByYear.get(y) ?? 0) > 0 || (retiredByYear.get(y) ?? 0) > 0)
+    .sort((a, b) => a - b);
+  let burnCumulative = 0;
+  const burnRateTimeline: YearlyTimelineItem[] = sortedBurnYears.map((year) => {
+    burnCumulative += completedByYear.get(year)?.count ?? 0;
+    return buildYearItem(year, burnCumulative);
+  });
+
+  const availableCompletionYears = [...sortedCompletionYears].reverse();
+
+  // All-Time Seasonal Rhythm & Consecutive Monthly Streaks
+  const seasonalRhythm: SeasonalMonthItem[] = MONTH_LABELS.map((label, idx) => ({
+    month: idx + 1,
+    label,
+    completedCount: 0,
+    completedSeconds: 0,
+  }));
+
+  const yearMonthBuckets = new Map<
+    number,
+    { year: number; month: number; count: number; seconds: number }
+  >();
+
+  for (const g of completedGames) {
+    if (!g.completionDate.year || !g.completionDate.month) continue;
+    const m = g.completionDate.month;
+    if (m < 1 || m > 12) continue;
+
+    seasonalRhythm[m - 1].completedCount += 1;
+    seasonalRhythm[m - 1].completedSeconds += g.effectivePlaytimeSeconds;
+
+    const ymIndex = g.completionDate.year * 12 + (m - 1);
+    const existing = yearMonthBuckets.get(ymIndex) ?? {
+      year: g.completionDate.year,
+      month: m,
+      count: 0,
+      seconds: 0,
+    };
+    existing.count += 1;
+    existing.seconds += g.effectivePlaytimeSeconds;
+    yearMonthBuckets.set(ymIndex, existing);
+  }
+
+  const sortedYmIndices = Array.from(yearMonthBuckets.keys()).sort((a, b) => a - b);
+  let longestStreakMonths = 0;
+  let bestStartIdx: number | null = null;
+  let bestEndIdx: number | null = null;
+
+  let curLen = 0;
+  let curStart: number | null = null;
+  let prevIdx: number | null = null;
+
+  for (const idx of sortedYmIndices) {
+    if (prevIdx !== null && idx === prevIdx + 1) {
+      curLen += 1;
+    } else {
+      curLen = 1;
+      curStart = idx;
+    }
+    if (curLen >= longestStreakMonths) {
+      longestStreakMonths = curLen;
+      bestStartIdx = curStart;
+      bestEndIdx = idx;
+    }
+    prevIdx = idx;
+  }
+
+  const formatYmIndex = (idx: number | null): string | null => {
+    if (idx === null) return null;
+    const y = Math.floor(idx / 12);
+    const m = idx % 12;
+    return `${MONTH_LABELS[m]} ${y}`;
+  };
+
+  let bestMonthItem: { year: number; month: number; count: number; seconds: number } | null = null;
+  for (const item of yearMonthBuckets.values()) {
+    if (
+      !bestMonthItem ||
+      item.count > bestMonthItem.count ||
+      (item.count === bestMonthItem.count && item.seconds > bestMonthItem.seconds)
+    ) {
+      bestMonthItem = item;
+    }
+  }
+
+  const seasonDefs: Array<{ label: string; months: number[] }> = [
+    { label: 'Winter (Dec–Feb)', months: [12, 1, 2] },
+    { label: 'Spring (Mar–May)', months: [3, 4, 5] },
+    { label: 'Summer (Jun–Aug)', months: [6, 7, 8] },
+    { label: 'Autumn (Sep–Nov)', months: [9, 10, 11] },
+  ];
+  const seasonCounts = seasonDefs
+    .map((s) => ({
+      label: s.label,
+      count: s.months.reduce((sum, m) => sum + seasonalRhythm[m - 1].completedCount, 0),
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const monthlyStreak: MonthlyStreakSummary = {
+    longestStreakMonths,
+    streakStartLabel: formatYmIndex(bestStartIdx),
+    streakEndLabel: formatYmIndex(bestEndIdx),
+    bestMonthLabel: bestMonthItem
+      ? `${MONTH_LABELS[bestMonthItem.month - 1]} ${bestMonthItem.year}`
+      : null,
+    bestMonthCount: bestMonthItem?.count ?? 0,
+    bestMonthSeconds: bestMonthItem?.seconds ?? 0,
+    busiestSeasonLabel: seasonCounts[0]?.count > 0 ? seasonCounts[0].label : null,
+    busiestSeasonCount: seasonCounts[0]?.count ?? 0,
+  };
+
+  // Campaign Pace & Intensity (Start Date -> Completion Date)
+  const campaignEntries: CampaignPaceEntry[] = [];
+  for (const g of completedGames) {
+    const startMs = fullPartialDateToMs(g.startDate);
+    const endMs = fullPartialDateToMs(g.completionDate);
+    if (startMs === null || endMs === null || endMs < startMs) continue;
+    const rawDays = Math.round((endMs - startMs) / MS_PER_DAY);
+    if (rawDays > 10_000) continue; // Guard against placeholder dates
+    const calendarDays = Math.max(1, rawDays + 1);
+    const hours = g.effectivePlaytimeSeconds / 3600;
+    const hoursPerDay = Math.round((hours / calendarDays) * 10) / 10;
+    campaignEntries.push({
+      game: g,
+      calendarDays,
+      hoursPerDay,
+    });
+  }
+
+  const sortedDays = campaignEntries.map((c) => c.calendarDays).sort((a, b) => a - b);
+  const validPaceEntries = campaignEntries.filter(
+    (c) => c.game.effectivePlaytimeSeconds > 0 && c.hoursPerDay <= 24
+  );
+  const sortedPace = validPaceEntries.map((c) => c.hoursPerDay).sort((a, b) => a - b);
+
+  const fastestMarathons = [...validPaceEntries]
+    .filter((c) => c.game.effectivePlaytimeSeconds >= 5 * 3600)
+    .sort((a, b) => {
+      if (b.hoursPerDay !== a.hoursPerDay) return b.hoursPerDay - a.hoursPerDay;
+      return b.game.effectivePlaytimeSeconds - a.game.effectivePlaytimeSeconds;
+    })
+    .slice(0, 6);
+
+  const longestSlowBurns = [...campaignEntries]
+    .filter((c) => c.calendarDays >= 7)
+    .sort((a, b) => b.calendarDays - a.calendarDays)
+    .slice(0, 6);
+
+  const campaignPace: CampaignPaceSummary = {
+    timedCampaignCount: campaignEntries.length,
+    medianDays: sortedDays.length > 0 ? Math.round(medianOf(sortedDays) ?? 0) : null,
+    averageDays:
+      sortedDays.length > 0
+        ? Math.round(sortedDays.reduce((s, d) => s + d, 0) / sortedDays.length)
+        : null,
+    medianHoursPerDay:
+      sortedPace.length > 0 ? Math.round((medianOf(sortedPace) ?? 0) * 10) / 10 : null,
+    fastestMarathons,
+    longestSlowBurns,
+  };
+
+  // Platform Era Timeline (top platforms per completion year)
+  const platformEraTimeline: PlatformEraYear[] = sortedCompletionYears.map((year) => {
+    const yearCompleted = completedGames.filter((g) => g.completionDate.year === year);
+    const counts = new Map<string, number>();
+    for (const g of yearCompleted) {
+      counts.set(g.platform, (counts.get(g.platform) ?? 0) + 1);
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const total = yearCompleted.length;
+    const topThree = sorted.slice(0, 3);
+    const otherCount = sorted.slice(3).reduce((sum, [, c]) => sum + c, 0);
+
+    const topPlatforms = topThree.map(([platform, count]) => ({
+      platform,
+      count,
+      sharePercent: total > 0 ? Math.round((count / total) * 100) : 0,
+    }));
+    if (otherCount > 0) {
+      topPlatforms.push({
+        platform: 'Other',
+        count: otherCount,
+        sharePercent: total > 0 ? Math.round((otherCount / total) * 100) : 0,
+      });
+    }
+
+    return {
+      year,
+      totalCompleted: total,
+      topPlatforms,
     };
   });
 
-  const availableCompletionYears = [...sortedYears].reverse();
+  // Shelf-to-Start Wait (Added -> Start Date)
+  const shelfDefs: Array<{ id: string; label: string; minD: number; maxD: number }> = [
+    { id: 'immediate', label: 'Started immediately (< 7d)', minD: 0, maxD: 7 },
+    { id: 'quarter', label: 'Within 3 months', minD: 7, maxD: 92 },
+    { id: 'year', label: '3–12 months wait', minD: 92, maxD: 365 },
+    { id: 'long', label: '1–3 years wait', minD: 365, maxD: 1096 },
+    { id: 'vault', label: '3+ years in backlog', minD: 1096, maxD: Number.POSITIVE_INFINITY },
+  ];
+
+  const shelfPairs: Array<{ game: GameEntry; waitDays: number }> = [];
+  for (const g of games) {
+    if (!g.addedTimestamp) continue;
+    const startMs = fullPartialDateToMs(g.startDate);
+    if (startMs === null) continue;
+    // Allow same-day adds/starts (up to 1 day timezone slack -> clamp to 0)
+    const diffDays = Math.round((startMs - g.addedTimestamp) / MS_PER_DAY);
+    if (diffDays < -1 || diffDays > 10_000) continue;
+    shelfPairs.push({ game: g, waitDays: Math.max(0, diffDays) });
+  }
+
+  const shelfToStartBuckets: ShelfToStartBucket[] = shelfDefs.map((def) => {
+    const matches = shelfPairs
+      .filter((p) => p.waitDays >= def.minD && p.waitDays < def.maxD)
+      .map((p) => p.game);
+    const comp = matches.filter((g) => g.flags.completed).length;
+    const ret = matches.filter((g) => g.primaryStatus === 'Retired').length;
+    const decided = comp + ret;
+    return {
+      id: def.id,
+      label: def.label,
+      count: matches.length,
+      completedCount: comp,
+      retiredCount: ret,
+      finishRatePercent: decided > 0 ? Math.round((comp / decided) * 1000) / 10 : null,
+      averageRating: averageScoreOf(matches),
+    };
+  });
 
   // Completion length buckets (only completed games with >0 logged time)
   const timedCompleted = completedGames.filter((g) => g.effectivePlaytimeSeconds > 0);
@@ -243,14 +707,6 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     .sort((a, b) => b.count - a.count);
 
   // Backlog age buckets (pure backlog games)
-  const ageDefs: Array<{ id: string; label: string; minD: number; maxD: number }> = [
-    { id: 'fresh', label: '< 6 months', minD: 0, maxD: 183 },
-    { id: 'half-year', label: '6–12 months', minD: 183, maxD: 365 },
-    { id: 'one-two', label: '1–2 years', minD: 365, maxD: 730 },
-    { id: 'two-four', label: '2–4 years', minD: 730, maxD: 1461 },
-    { id: 'veteran', label: '4+ years', minD: 1461, maxH: Number.POSITIVE_INFINITY } as never,
-  ];
-  // Clean definition without cast
   const cleanAgeDefs: Array<{ id: string; label: string; minD: number; maxD: number }> = [
     { id: 'fresh', label: '< 6 mo', minD: 0, maxD: 183 },
     { id: 'half-year', label: '6–12 mo', minD: 183, maxD: 365 },
@@ -258,7 +714,6 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     { id: 'two-four', label: '2–4 yrs', minD: 730, maxD: 1461 },
     { id: 'veteran', label: '4+ yrs', minD: 1461, maxD: Number.POSITIVE_INFINITY },
   ];
-  void ageDefs;
 
   const backlogAgeBuckets: AgeBucket[] = cleanAgeDefs.map((def) => {
     const matches = pureBacklogGames.filter((g) => {
@@ -321,17 +776,29 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     platformBreakdown,
     ratingHistogram,
     topRatedGames,
+    lengthVsRatingBuckets,
+    shortGems,
+    longSlogs,
+    playtimeConcentration,
+    multiEntryTitles,
+    storefrontBreakdown,
     currentlyPlaying: playingGames.sort(
       (a, b) => b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds
     ),
     yearlyTimeline,
+    burnRateTimeline,
     availableCompletionYears,
     partialCompletionDateCount,
     undatedCompletedCount,
+    seasonalRhythm,
+    monthlyStreak,
+    campaignPace,
+    platformEraTimeline,
     completionLengthBuckets,
     playstyleBreakdown,
     backlogAgeBuckets,
     oldestBacklogGames,
+    shelfToStartBuckets,
     pausedGames,
     totalPausedSeconds,
     retirementDropBuckets,

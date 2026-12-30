@@ -91,6 +91,7 @@ export interface PlatformSummaryItem {
   totalSeconds: number;
   ratedCount: number;
   averageRating: number | null;
+  finishRatePercent: number | null;
 }
 
 export interface RatingBucket {
@@ -104,6 +105,11 @@ export interface YearlyTimelineItem {
   completedCount: number;
   completedSeconds: number;
   addedCount: number;
+  retiredCount: number;
+  clearedCount: number;
+  netBacklogDelta: number;
+  ratedCount: number;
+  averageRating: number | null;
   cumulativeCompleted: number;
 }
 
@@ -120,6 +126,100 @@ export interface DurationBucket {
   label: string;
   count: number;
   totalSeconds: number;
+}
+
+export interface LengthRatingBucket {
+  id: string;
+  label: string;
+  count: number;
+  ratedCount: number;
+  averageRating: number | null;
+  totalSeconds: number;
+}
+
+export interface PlaytimeConcentration {
+  timedGameCount: number;
+  top10SharePercent: number;
+  top25SharePercent: number;
+  top50SharePercent: number;
+  top10Hours: number;
+  medianSeconds: number;
+  averageSeconds: number;
+  marathonGames: GameEntry[];
+}
+
+export interface MultiEntryTitleItem {
+  title: string;
+  entryCount: number;
+  hasReplayFlag: boolean;
+  platforms: string[];
+  totalSeconds: number;
+  completedCount: number;
+  highestScore: number | null;
+  entries: GameEntry[];
+}
+
+export interface StorefrontSummaryItem {
+  storefront: string;
+  totalGames: number;
+  completedGames: number;
+  retiredGames: number;
+  totalSeconds: number;
+  finishRatePercent: number | null;
+  averageRating: number | null;
+}
+
+export interface SeasonalMonthItem {
+  month: number; // 1-12
+  label: string;
+  completedCount: number;
+  completedSeconds: number;
+}
+
+export interface MonthlyStreakSummary {
+  longestStreakMonths: number;
+  streakStartLabel: string | null;
+  streakEndLabel: string | null;
+  bestMonthLabel: string | null;
+  bestMonthCount: number;
+  bestMonthSeconds: number;
+  busiestSeasonLabel: string | null;
+  busiestSeasonCount: number;
+}
+
+export interface CampaignPaceEntry {
+  game: GameEntry;
+  calendarDays: number;
+  hoursPerDay: number;
+}
+
+export interface CampaignPaceSummary {
+  timedCampaignCount: number;
+  medianDays: number | null;
+  averageDays: number | null;
+  medianHoursPerDay: number | null;
+  fastestMarathons: CampaignPaceEntry[];
+  longestSlowBurns: CampaignPaceEntry[];
+}
+
+export interface ShelfToStartBucket {
+  id: string;
+  label: string;
+  count: number;
+  completedCount: number;
+  retiredCount: number;
+  finishRatePercent: number | null;
+  averageRating: number | null;
+}
+
+export interface PlatformEraYear {
+  year: number;
+  totalCompleted: number;
+  topPlatforms: Array<{
+    platform: string;
+    count: number;
+    sharePercent: number;
+  }>;
 }
 
 export interface AgeBucket {
@@ -153,15 +253,27 @@ export interface LibraryAnalytics {
   platformBreakdown: PlatformSummaryItem[];
   ratingHistogram: RatingBucket[];
   topRatedGames: GameEntry[];
+  lengthVsRatingBuckets: LengthRatingBucket[];
+  shortGems: GameEntry[];
+  longSlogs: GameEntry[];
+  playtimeConcentration: PlaytimeConcentration;
+  multiEntryTitles: MultiEntryTitleItem[];
+  storefrontBreakdown: StorefrontSummaryItem[];
   currentlyPlaying: GameEntry[];
   yearlyTimeline: YearlyTimelineItem[];
+  burnRateTimeline: YearlyTimelineItem[];
   availableCompletionYears: number[];
   partialCompletionDateCount: number;
   undatedCompletedCount: number;
+  seasonalRhythm: SeasonalMonthItem[];
+  monthlyStreak: MonthlyStreakSummary;
+  campaignPace: CampaignPaceSummary;
+  platformEraTimeline: PlatformEraYear[];
   completionLengthBuckets: DurationBucket[];
   playstyleBreakdown: PlaystyleBucket[];
   backlogAgeBuckets: AgeBucket[];
   oldestBacklogGames: GameEntry[];
+  shelfToStartBuckets: ShelfToStartBucket[];
   pausedGames: GameEntry[];
   totalPausedSeconds: number;
   retirementDropBuckets: DurationBucket[];

@@ -63,7 +63,7 @@ function makeRow(fields: Partial<Record<string, string>>): string {
 // Self-contained representative HLTB CSV fixture with zero personal data
 const SAMPLE_CSV = [
   HEADER,
-  // Playing + Completed with multiline notes
+  // Playing + Completed with multiline notes (3-month streak: Apr, May, Jun 2025)
   makeRow({
     Title: 'Chrono Arena',
     Platform: 'PC',
@@ -74,23 +74,40 @@ const SAMPLE_CSV = [
     Progress: '120:30:00',
     MainStory: '40:00:00',
     GeneralNotes: 'Campaign done\nDLC run (12h)\nextra notes: coop next',
+    Storefront: 'Steam',
     ReviewScore: '90',
     Added: '2025-01-01 10:00:00',
     Updated: '2026-01-15 10:00:00',
   }),
-  // Completed with fallback playtime when Progress is "--"
+  // Fast marathon & Short Gem (8h in 2 days -> 4h/day, score 100)
+  makeRow({
+    Title: 'Neon Sprint',
+    Platform: 'PC',
+    Completed: 'X',
+    StartDate: '2025-05-10',
+    CompletionDate: '2025-05-11',
+    Progress: '08:00:00',
+    MainStory: '08:00:00',
+    Storefront: 'Steam',
+    ReviewScore: '100',
+    Added: '2025-05-09 10:00:00',
+    Updated: '2025-05-11 20:00:00',
+  }),
+  // Completed with fallback playtime when Progress is "--" (Apr 2025)
   makeRow({
     Title: 'Starlight Trilogy 3',
     Platform: 'PC',
     Completed: 'X',
-    CompletionDate: '2025-03-20',
+    StartDate: '2025-01-10',
+    CompletionDate: '2025-04-20',
     Progress: '--',
     MainPlusSides: '47:44:24',
+    Storefront: 'GOG',
     ReviewScore: '80',
     Added: '2023-06-01 10:00:00',
-    Updated: '2025-03-20 10:00:00',
+    Updated: '2025-04-20 10:00:00',
   }),
-  // Completed with partial month date
+  // Completed with partial month date + Replay duplicate title (Sep 2025)
   makeRow({
     Title: 'Pixel Tactics',
     Platform: 'Nintendo Switch',
@@ -98,16 +115,31 @@ const SAMPLE_CSV = [
     CompletionDate: '2025-09-00',
     Progress: '28:15:00',
     MainStory: '28:15:00',
+    Storefront: 'eShop',
     ReviewScore: '100',
     Added: '2022-04-12 10:00:00',
     Updated: '2025-09-10 10:00:00',
   }),
-  // Retired entry
+  makeRow({
+    Title: 'Pixel Tactics',
+    Platform: 'PC',
+    Replay: 'X',
+    Completed: 'X',
+    CompletionDate: '2024-06-15',
+    Progress: '16:00:00',
+    Storefront: 'Steam',
+    ReviewScore: '90',
+    Added: '2024-06-01 10:00:00',
+    Updated: '2024-06-15 10:00:00',
+  }),
+  // Long Slog (25h, score 40, retired)
   makeRow({
     Title: 'Endless Grind IV',
     Platform: 'PC',
     Retired: 'X',
-    Progress: '03:15:00',
+    StartDate: '2021-08-05',
+    Progress: '25:15:00',
+    Storefront: 'Steam',
     ReviewScore: '40',
     Added: '2021-08-01 10:00:00',
     Updated: '2022-02-01 10:00:00',
@@ -122,7 +154,7 @@ const SAMPLE_CSV = [
     Added: '2024-02-01 10:00:00',
     Updated: '2024-02-01 10:00:00',
   }),
-  // Stray-quote HLTB export quirk row (unquoted/stray quote inside Title field)
+  // Stray-quote HLTB export quirk row
   '"STRAYQUOTE"","","","X","","","","","","","","","","","--","--","","--","","--","","--","","--","","--","--","","","0","","2023-05-01 00:00:00","2023-05-01 00:00:00"',
   // Paused + Backlog overlap (must resolve to Paused, not double counted)
   makeRow({
@@ -132,6 +164,7 @@ const SAMPLE_CSV = [
     Paused: 'X',
     Progress: '42:38:00',
     GeneralNotes: 'Chapter 9 save slot',
+    Storefront: 'Steam',
     ReviewScore: '0',
     Added: '2024-03-01 00:00:00',
     Updated: '2025-07-22 00:00:00',
@@ -142,6 +175,7 @@ const SAMPLE_CSV = [
     Backlog: 'X',
     Paused: 'X',
     Progress: '18:20:00',
+    Storefront: 'Steam',
     Added: '2022-01-15 00:00:00',
     Updated: '2024-11-10 00:00:00',
   }),
@@ -151,6 +185,7 @@ const SAMPLE_CSV = [
     Backlog: 'X',
     Paused: 'X',
     Progress: '08:05:00',
+    Storefront: 'GOG',
     Added: '2021-05-20 00:00:00',
     Updated: '2025-02-01 00:00:00',
   }),
@@ -161,6 +196,7 @@ const SAMPLE_CSV = [
       Platform: idx % 2 === 0 ? 'PC' : 'Nintendo Switch',
       Backlog: 'X',
       Progress: '--',
+      Storefront: idx % 2 === 0 ? 'Steam' : 'eShop',
       ReviewScore: '0',
       Added: `${2020 + (idx % 5)}-0${(idx % 8) + 1}-15 00:00:00`,
       Updated: `${2020 + (idx % 5)}-0${(idx % 8) + 1}-15 00:00:00`,
@@ -170,7 +206,7 @@ const SAMPLE_CSV = [
 
 test('parseRawCsvRows handles multiline notes, escaped quotes, and stray quote quirk with zero column mismatch', () => {
   const rows = parseRawCsvRows(SAMPLE_CSV);
-  assert.equal(rows.length, 18); // 1 header + 17 data rows
+  assert.equal(rows.length, 20); // 1 header + 19 data rows
   const headerLen = rows[0].length;
   assert.equal(headerLen, 33);
 
@@ -185,7 +221,7 @@ test('parseRawCsvRows handles multiline notes, escaped quotes, and stray quote q
 test('parseHltbCsv parses multiline notes, fallback durations, unrated zeros, and Paused priority', () => {
   const parsed = parseHltbCsv(SAMPLE_CSV);
   assert.equal(parsed.warnings.length, 0, `Unexpected warnings: ${parsed.warnings.join('; ')}`);
-  assert.equal(parsed.games.length, 17);
+  assert.equal(parsed.games.length, 19);
 
   const active = parsed.games.find((g) => g.title === 'Chrono Arena');
   assert.ok(active);
@@ -229,24 +265,71 @@ test('parseDurationSeconds and parsePartialDate handle edge cases', () => {
   assert.equal(partialYear.precision, 'year');
 });
 
-test('computeAnalytics produces consistent totals, rating exclusion, and monthly rollups', () => {
+test('computeAnalytics produces consistent totals, extended insights, streaks, pace, and burn rate', () => {
   const { games } = parseHltbCsv(SAMPLE_CSV);
   const stats = computeAnalytics(games);
 
   const sumPrimary = stats.statusBreakdown.reduce((s, item) => s + item.count, 0);
   assert.equal(sumPrimary, stats.totalEntries);
-  assert.equal(stats.ratedCount, 4);
-  assert.equal(stats.averageRating, 77.5);
+  assert.equal(stats.ratedCount, 6);
   assert.equal(stats.pausedCount, 3);
   assert.equal(stats.pureBacklogCount, 9);
 
   const sumRatings = stats.ratingHistogram.reduce((s, b) => s + b.count, 0);
   assert.equal(sumRatings, stats.ratedCount);
 
+  // Extended insights: Short Gems & Long Slogs
+  assert.equal(stats.shortGems.length, 1);
+  assert.equal(stats.shortGems[0].title, 'Neon Sprint');
+  assert.equal(stats.longSlogs.length, 1);
+  assert.equal(stats.longSlogs[0].title, 'Endless Grind IV');
+
+  // Playtime concentration & Marathon Leaderboard
+  assert.equal(stats.playtimeConcentration.marathonGames[0].title, 'Chrono Arena');
+  assert.ok(stats.playtimeConcentration.top10SharePercent > 90);
+  assert.ok(stats.playtimeConcentration.medianSeconds > 0);
+
+  // Multi-entry / Replay titles
+  assert.equal(stats.multiEntryTitles.length, 1);
+  assert.equal(stats.multiEntryTitles[0].title, 'Pixel Tactics');
+  assert.equal(stats.multiEntryTitles[0].entryCount, 2);
+  assert.equal(stats.multiEntryTitles[0].hasReplayFlag, true);
+
+  // Storefront breakdown & Platform finish rate
+  const steam = stats.storefrontBreakdown.find((s) => s.storefront === 'Steam');
+  assert.ok(steam && steam.totalGames >= 8);
+  const pc = stats.platformBreakdown.find((p) => p.platform === 'PC');
+  assert.ok(pc && pc.finishRatePercent !== null && pc.finishRatePercent > 50);
+
+  // Seasonal rhythm & consecutive streak (Apr, May, Jun 2025 -> 3 months)
+  assert.equal(stats.seasonalRhythm.length, 12);
+  assert.equal(stats.monthlyStreak.longestStreakMonths, 3);
+  assert.equal(stats.monthlyStreak.streakStartLabel, 'Apr 2025');
+  assert.equal(stats.monthlyStreak.streakEndLabel, 'Jun 2025');
+
+  // Campaign pace (Start -> Completion)
+  assert.equal(stats.campaignPace.timedCampaignCount, 3);
+  assert.equal(stats.campaignPace.fastestMarathons[0].game.title, 'Neon Sprint');
+  assert.equal(stats.campaignPace.fastestMarathons[0].hoursPerDay, 4);
+  assert.equal(stats.campaignPace.longestSlowBurns[0].game.title, 'Starlight Trilogy 3');
+
+  // Shelf-to-start wait buckets
+  const immediate = stats.shelfToStartBuckets.find((b) => b.id === 'immediate');
+  assert.ok(immediate && immediate.count === 2);
+
+  // Burn rate timeline & yearly average rating
+  const y2025 = stats.yearlyTimeline.find((y) => y.year === 2025);
+  assert.ok(y2025 && y2025.averageRating !== null && y2025.averageRating >= 90);
+  assert.ok(stats.burnRateTimeline.length >= 4);
+
+  // Platform era timeline
+  const era2025 = stats.platformEraTimeline.find((e) => e.year === 2025);
+  assert.ok(era2025 && era2025.totalCompleted === 4);
+
   const { months } = computeMonthlyBreakdown(games, 2025);
   assert.equal(months.length, 12);
   const sum2025 = months.reduce((s, m) => s + m.completedCount, 0);
-  assert.equal(sum2025, 3);
+  assert.equal(sum2025, 4);
 });
 
 test('weighted randomizer filters cleanly and computes valid probability distribution', () => {

@@ -332,6 +332,114 @@ export function BacklogView({
           })}
         </div>
       </section>
+
+      {/* Backlog Burn Rate (Added vs. Cleared by Year) */}
+      {analytics.burnRateTimeline.length > 0 && (
+        <section aria-labelledby="burnrate-heading" className="console-panel p-5 sm:p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-5">
+            <div>
+              <h2 id="burnrate-heading" className="text-lg font-bold text-[#F1F5F9]">
+                Backlog Burn Rate (Added vs. Cleared)
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-0.5">
+                Yearly games added vs. cleared (completed + retired by Last Updated year)
+              </p>
+            </div>
+            <span className="font-mono text-xs text-[#94A3B8]">
+              Negative delta = shrinking backlog
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#2D364A] text-xs text-[#94A3B8]">
+                  <th className="py-2 pr-4 font-medium">Year</th>
+                  <th className="py-2 px-3 font-medium text-right">Added</th>
+                  <th className="py-2 px-3 font-medium text-right">Cleared</th>
+                  <th className="py-2 px-3 font-medium text-right">Completed</th>
+                  <th className="py-2 px-3 font-medium text-right">Retired</th>
+                  <th className="py-2 pl-3 font-medium text-right">Net Delta</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2D364A]/60 text-xs font-mono tabular-nums">
+                {[...analytics.burnRateTimeline].reverse().slice(0, 10).map((row) => {
+                  const deltaClass =
+                    row.netBacklogDelta < 0
+                      ? 'text-emerald-400'
+                      : row.netBacklogDelta > 0
+                        ? 'text-rose-400'
+                        : 'text-[#94A3B8]';
+                  const deltaPrefix = row.netBacklogDelta > 0 ? '+' : '';
+                  return (
+                    <tr key={row.year} className="hover:bg-[#232A3A]/50">
+                      <td className="py-2.5 pr-4 font-semibold text-[#F1F5F9]">{row.year}</td>
+                      <td className="py-2.5 px-3 text-right text-indigo-300">{row.addedCount}</td>
+                      <td className="py-2.5 px-3 text-right text-[#F1F5F9]">{row.clearedCount}</td>
+                      <td className="py-2.5 px-3 text-right text-emerald-400">
+                        {row.completedCount}
+                      </td>
+                      <td className="py-2.5 px-3 text-right text-[#94A3B8]">{row.retiredCount}</td>
+                      <td className={`py-2.5 pl-3 text-right font-semibold ${deltaClass}`}>
+                        {deltaPrefix}
+                        {row.netBacklogDelta}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Shelf-to-Start Wait Insights (Added -> Start Date) */}
+      <section aria-labelledby="shelf-heading" className="console-panel p-5 sm:p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-5">
+          <div>
+            <h2 id="shelf-heading" className="text-lg font-bold text-[#F1F5F9]">
+              Shelf-to-Start Wait Insights
+            </h2>
+            <p className="text-xs text-[#94A3B8] mt-0.5">
+              Finish rates and review scores by how long games sat between Added and Start Date
+            </p>
+          </div>
+        </div>
+
+        {analytics.shelfToStartBuckets.every((b) => b.count === 0) ? (
+          <p className="text-xs text-[#94A3B8]">
+            No entries with both Added timestamps and full Start Dates were found in this CSV.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            {analytics.shelfToStartBuckets.map((bucket) => (
+              <div
+                key={bucket.id}
+                className="p-3.5 bg-[#141822] border border-[#2D364A] flex flex-col justify-between gap-2"
+              >
+                <div className="text-xs text-[#94A3B8]">{bucket.label}</div>
+                <div className="font-mono text-xl font-semibold text-[#F1F5F9] tabular-nums">
+                  {bucket.count}
+                </div>
+                <div className="pt-2 border-t border-[#2D364A]/80 space-y-1 font-mono text-[11px] tabular-nums">
+                  <div className="flex justify-between">
+                    <span className="text-[#64748B]">Finish</span>
+                    <span className="text-emerald-400">
+                      {bucket.finishRatePercent !== null ? `${bucket.finishRatePercent}%` : '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#64748B]">Avg Score</span>
+                    <span className="text-[#F5A623]">
+                      {bucket.averageRating !== null ? bucket.averageRating : '—'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

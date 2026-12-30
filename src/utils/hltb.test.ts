@@ -7,6 +7,7 @@ import {
   parseRawCsvRows,
 } from './csvParser';
 import { computeAnalytics, computeMonthlyBreakdown } from './analytics';
+import { computeDeepAnalytics, computeYearCalendarHeatmap } from './deepAnalytics';
 import {
   computeWeightedCandidates,
   createTournament,
@@ -73,9 +74,12 @@ const SAMPLE_CSV = [
     CompletionDate: '2025-06-15',
     Progress: '120:30:00',
     MainStory: '40:00:00',
+    CoOp: '12:00:00',
+    MultiPlayer: '08:00:00',
     GeneralNotes: 'Campaign done\nDLC run (12h)\nextra notes: coop next',
     Storefront: 'Steam',
     ReviewScore: '90',
+    ReviewNotes: 'Fantastic tactical combat and memorable soundtrack throughout.',
     Added: '2025-01-01 10:00:00',
     Updated: '2026-01-15 10:00:00',
   }),
@@ -88,6 +92,9 @@ const SAMPLE_CSV = [
     CompletionDate: '2025-05-11',
     Progress: '08:00:00',
     MainStory: '08:00:00',
+    SpeedAny: '01:45:00',
+    Speed100: '03:10:00',
+    GeneralNotes: 'Tight arcade movement and crisp soundtrack.',
     Storefront: 'Steam',
     ReviewScore: '100',
     Added: '2025-05-09 10:00:00',
@@ -137,6 +144,7 @@ const SAMPLE_CSV = [
     Title: 'Endless Grind IV',
     Platform: 'PC',
     Retired: 'X',
+    RetiredNotes: 'Repetitive grinding and sluggish pacing made me bounce.',
     StartDate: '2021-08-05',
     Progress: '25:15:00',
     Storefront: 'Steam',
@@ -403,3 +411,79 @@ test('tournament engine completes non-power-of-two brackets cleanly and supports
   assert.ok(state.championPath.length >= 2);
   assert.equal(getTournamentProgress(state).percent, 100);
 });
+
+test('computeDeepAnalytics and computeYearCalendarHeatmap compute all 10 deep insight metrics accurately', () => {
+  const { games } = parseHltbCsv(SAMPLE_CSV);
+  const deep = computeDeepAnalytics(games);
+
+  // 1. Scatter plot & quadrants
+  assert.equal(deep.scatterPoints.length, 6);
+  assert.equal(deep.quadrantCounts.shortGems, 1); // Neon Sprint (8h, 100)
+  assert.equal(deep.quadrantCounts.sunkCosts, 1); // Endless Grind IV (25.25h, 40)
+  assert.equal(deep.quadrantCounts.masterpieceEpics, 4);
+
+  // 2. Quality of time invested sums ~100%
+  const qualitySum = deep.qualityTimeTiers.reduce((s, t) => s + t.sharePercent, 0);
+  assert.ok(qualitySum >= 98 && qualitySum <= 102, `Expected quality share ~100%, got ${qualitySum}`);
+  const loved = deep.qualityTimeTiers.find((t) => t.id === 'loved');
+  assert.ok(loved && loved.gameCount === 5);
+
+  // 3. Completed vs Retired score comparison & Playstyle ratings
+  assert.ok(
+    deep.completedVsRetiredScores.completedAvg !== null &&
+      deep.completedVsRetiredScores.completedAvg >= 90
+  );
+  assert.equal(deep.completedVsRetiredScores.retiredAvg, 40);
+  assert.equal(deep.completedVsRetiredScores.buckets.length, 10);
+  assert.ok(deep.playstyleRatings.length >= 2);
+
+  // 4. Cumulative growth & milestones
+  assert.equal(deep.cumulativeGrowth.length, 2); // 2024 and 2025
+  assert.equal(deep.cumulativeGrowth[1].cumulativeCompleted, 5);
+  assert.equal(deep.milestones.length, 1); // #1 milestone unlocked
+  assert.equal(deep.milestones[0].milestoneNumber, 1);
+  assert.equal(deep.milestones[0].game.title, 'Pixel Tactics');
+
+  // 5. Day-of-week & 365-day calendar heatmap
+  assert.equal(deep.dayOfWeekBreakdown.length, 7);
+  assert.equal(deep.datedFullCompletionCount, 4); // 2024-06-15, 2025-04-20, 2025-05-11, 2025-06-15
+  const heatmap2025 = computeYearCalendarHeatmap(games, 2025);
+  assert.equal(heatmap2025.days.length, 365);
+  assert.equal(heatmap2025.totalFullDatedInYear, 3);
+  assert.equal(heatmap2025.activeDays, 3);
+  const may11 = heatmap2025.days.find((d) => d.dateStr === '2025-05-11');
+  assert.ok(may11 && may11.count === 1 && may11.games[0].title === 'Neon Sprint');
+
+  // 6. Added-year cohort survival
+  assert.ok(deep.addedYearCohorts.length >= 4);
+  const cohort2025 = deep.addedYearCohorts.find((c) => c.year === 2025);
+  assert.ok(cohort2025 && cohort2025.totalAdded === 2);
+
+  // 7. Multitasking / Concurrency (Chrono Arena 2025-05-01..06-15 overlaps Neon Sprint 2025-05-10..05-11)
+  assert.equal(deep.multitasking.analyzedRunsCount, 4);
+  assert.ok(deep.multitasking.peakConcurrent >= 2);
+  assert.equal(deep.multitasking.peakMonthLabel, 'May 2025');
+
+  // 8. Solo vs Social & Speedrun Spotlight
+  assert.equal(deep.socialSpeedrun.coOpSeconds, 12 * 3600);
+  assert.equal(deep.socialSpeedrun.multiPlayerSeconds, 8 * 3600);
+  assert.equal(deep.socialSpeedrun.topSocialGames.length, 1);
+  assert.equal(deep.socialSpeedrun.speedrunGames.length, 1);
+  assert.equal(deep.socialSpeedrun.speedrunGames[0].game.title, 'Neon Sprint');
+
+  // 9. Personal GOTY & Year's Boss
+  const highlights2025 = deep.yearlyHighlights.find((h) => h.year === 2025);
+  assert.ok(highlights2025);
+  assert.equal(highlights2025.gotyScore, 100);
+  assert.equal(highlights2025.bossGame?.title, 'Chrono Arena');
+
+  // 10. Notes & Retirement Reason Mining
+  assert.equal(deep.notesMining.gamesWithRetiredNotes, 1);
+  assert.equal(deep.notesMining.gamesWithReviewNotes, 1);
+  assert.ok(deep.notesMining.gamesWithAnyNotes >= 4);
+  assert.ok(
+    deep.notesMining.generalKeywords.some((k) => k.word === 'soundtrack' && k.count === 2)
+  );
+  assert.ok(deep.notesMining.longestNotesGames.length >= 1);
+});
+

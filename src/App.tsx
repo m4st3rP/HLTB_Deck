@@ -10,6 +10,7 @@ import {
 } from './types/hltb';
 import { parseHltbCsv } from './utils/csvParser';
 import { computeAnalytics } from './utils/analytics';
+import { computeDeepAnalytics } from './utils/deepAnalytics';
 import {
   clearSavedCsv,
   loadPickerPreferences,
@@ -22,12 +23,20 @@ import { EmptyLibraryView } from './components/EmptyLibraryView';
 import { OverviewView } from './components/OverviewView';
 import { TimelinesView } from './components/TimelinesView';
 import { BacklogView } from './components/BacklogView';
+import { DeepInsightsView } from './components/DeepInsightsView';
 import { NextGameView } from './components/NextGameView';
 import { LibraryView } from './components/LibraryView';
 import { GameInspectorDrawer } from './components/GameInspectorDrawer';
 import { ImportCsvModal } from './components/ImportCsvModal';
 
-const VALID_VIEWS: AppView[] = ['overview', 'timelines', 'backlog', 'next-game', 'library'];
+const VALID_VIEWS: AppView[] = [
+  'overview',
+  'timelines',
+  'backlog',
+  'insights',
+  'next-game',
+  'library',
+];
 
 function parseHashView(): AppView {
   if (typeof window === 'undefined') return 'overview';
@@ -162,6 +171,7 @@ export default function App() {
   );
 
   const analytics = useMemo(() => computeAnalytics(games), [games]);
+  const deepAnalytics = useMemo(() => computeDeepAnalytics(games), [games]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#11141B] text-[#F1F5F9]">
@@ -191,6 +201,7 @@ export default function App() {
               <TimelinesView
                 games={games}
                 analytics={analytics}
+                deep={deepAnalytics}
                 onSelectGame={setSelectedGame}
                 onDrilldownLibrary={handleDrilldownLibrary}
               />
@@ -201,6 +212,15 @@ export default function App() {
                 analytics={analytics}
                 onSelectGame={setSelectedGame}
                 onJumpToPicker={handleJumpToPicker}
+              />
+            )}
+
+            {activeView === 'insights' && (
+              <DeepInsightsView
+                analytics={analytics}
+                deep={deepAnalytics}
+                onSelectGame={setSelectedGame}
+                onDrilldownLibrary={handleDrilldownLibrary}
               />
             )}
 

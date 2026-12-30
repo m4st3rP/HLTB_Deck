@@ -358,11 +358,194 @@ export interface PickerPreferences {
   tournamentHistory: TournamentHistoryEntry[];
 }
 
-export type AppView = 'overview' | 'timelines' | 'backlog' | 'next-game' | 'library';
+export type AppView =
+  | 'overview'
+  | 'timelines'
+  | 'backlog'
+  | 'insights'
+  | 'next-game'
+  | 'library';
 
 export interface LibraryDrilldownFilter {
   status?: PrimaryStatus | 'ALL';
   platform?: string;
   year?: number | null;
   search?: string;
+}
+
+export interface ScatterGamePoint {
+  game: GameEntry;
+  hours: number;
+  score: number;
+  quadrant: 'short-gem' | 'masterpiece-epic' | 'quick-bounce' | 'sunk-cost';
+}
+
+export interface QualityTimeTier {
+  id: string;
+  label: string;
+  rangeLabel: string;
+  gameCount: number;
+  totalSeconds: number;
+  sharePercent: number;
+  colorHex: string;
+}
+
+export interface StatusScoreComparisonBucket {
+  score: number;
+  label: string;
+  completedCount: number;
+  retiredCount: number;
+}
+
+export interface PlaystyleRatingItem {
+  label: string;
+  count: number;
+  ratedCount: number;
+  averageRating: number | null;
+  totalSeconds: number;
+}
+
+export interface CumulativeGrowthPoint {
+  year: number;
+  completedInYear: number;
+  cumulativeCompleted: number;
+  hoursInYear: number;
+  cumulativeHours: number;
+  milestoneNumbers: number[];
+}
+
+export interface CompletionMilestoneItem {
+  milestoneNumber: number;
+  game: GameEntry;
+  dateLabel: string;
+}
+
+export interface DayOfWeekItem {
+  dayIndex: number; // 0 = Mon ... 6 = Sun
+  label: string;
+  completedCount: number;
+  completedSeconds: number;
+}
+
+export interface CalendarHeatmapDay {
+  dateStr: string; // YYYY-MM-DD
+  weekIndex: number; // 0..52
+  dayOfWeek: number; // 0 = Mon .. 6 = Sun
+  month: number; // 1..12
+  count: number;
+  totalSeconds: number;
+  games: GameEntry[];
+}
+
+export interface AddedYearCohort {
+  year: number;
+  totalAdded: number;
+  completed: number;
+  retired: number;
+  paused: number;
+  playing: number;
+  backlog: number;
+  unsure: number;
+  completedPct: number;
+  retiredPct: number;
+  pausedPct: number;
+  playingPct: number;
+  backlogPct: number;
+  unsurePct: number;
+}
+
+export interface ConcurrencyBucket {
+  id: string;
+  label: string;
+  gameCount: number;
+  completedCount: number;
+  retiredCount: number;
+  finishRatePercent: number | null;
+  averageRating: number | null;
+}
+
+export interface MultitaskingSummary {
+  analyzedRunsCount: number;
+  medianConcurrent: number | null;
+  peakConcurrent: number;
+  peakMonthLabel: string | null;
+  peakMonthGames: GameEntry[];
+  buckets: ConcurrencyBucket[];
+}
+
+export interface SocialSpeedrunSummary {
+  soloSeconds: number;
+  coOpSeconds: number;
+  multiPlayerSeconds: number;
+  socialSeconds: number;
+  soloSharePercent: number;
+  socialSharePercent: number;
+  topSocialGames: Array<{
+    game: GameEntry;
+    coOpSeconds: number;
+    multiPlayerSeconds: number;
+    socialSeconds: number;
+  }>;
+  speedrunGames: Array<{
+    game: GameEntry;
+    speedAnySeconds: number;
+    speed100Seconds: number;
+  }>;
+}
+
+export interface YearlyHighlightsItem {
+  year: number;
+  completedCount: number;
+  gotyGames: GameEntry[];
+  gotyScore: number | null;
+  bossGame: GameEntry | null;
+}
+
+export interface NoteKeywordItem {
+  word: string;
+  count: number;
+  source: 'retired' | 'general';
+}
+
+export interface NotesMiningSummary {
+  gamesWithAnyNotes: number;
+  gamesWithGeneralNotes: number;
+  gamesWithReviewNotes: number;
+  gamesWithRetiredNotes: number;
+  noteCoveragePercent: number;
+  longestNotesGames: Array<{
+    game: GameEntry;
+    charCount: number;
+    excerpt: string;
+  }>;
+  retiredKeywords: NoteKeywordItem[];
+  generalKeywords: NoteKeywordItem[];
+}
+
+export interface DeepAnalytics {
+  scatterPoints: ScatterGamePoint[];
+  quadrantCounts: {
+    shortGems: number;
+    masterpieceEpics: number;
+    quickBounces: number;
+    sunkCosts: number;
+  };
+  qualityTimeTiers: QualityTimeTier[];
+  completedVsRetiredScores: {
+    completedAvg: number | null;
+    completedRatedCount: number;
+    retiredAvg: number | null;
+    retiredRatedCount: number;
+    buckets: StatusScoreComparisonBucket[];
+  };
+  playstyleRatings: PlaystyleRatingItem[];
+  cumulativeGrowth: CumulativeGrowthPoint[];
+  milestones: CompletionMilestoneItem[];
+  dayOfWeekBreakdown: DayOfWeekItem[];
+  datedFullCompletionCount: number;
+  addedYearCohorts: AddedYearCohort[];
+  multitasking: MultitaskingSummary;
+  socialSpeedrun: SocialSpeedrunSummary;
+  yearlyHighlights: YearlyHighlightsItem[];
+  notesMining: NotesMiningSummary;
 }

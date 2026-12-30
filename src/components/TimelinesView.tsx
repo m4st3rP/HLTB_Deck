@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
+  DeepAnalytics,
   GameEntry,
   LibraryAnalytics,
   LibraryDrilldownFilter,
 } from '../types/hltb';
 import { computeMonthlyBreakdown } from '../utils/analytics';
 import { formatDuration, formatHoursDecimal } from '../utils/csvParser';
+import { CompletionHeatmap } from './insights/CompletionHeatmap';
 
 interface TimelinesViewProps {
   games: GameEntry[];
   analytics: LibraryAnalytics;
+  deep: DeepAnalytics;
   onSelectGame: (game: GameEntry) => void;
   onDrilldownLibrary: (filter: LibraryDrilldownFilter) => void;
 }
@@ -17,6 +20,7 @@ interface TimelinesViewProps {
 export function TimelinesView({
   games,
   analytics,
+  deep,
   onSelectGame,
   onDrilldownLibrary,
 }: TimelinesViewProps) {
@@ -33,12 +37,6 @@ export function TimelinesView({
     return modern.length > 0 ? modern : analytics.yearlyTimeline;
   }, [analytics.yearlyTimeline, eraMode]);
 
-  const visibleEraYears = useMemo(() => {
-    if (eraMode === 'all') return analytics.platformEraTimeline;
-    const modern = analytics.platformEraTimeline.filter((y) => y.year >= 2020);
-    return modern.length > 0 ? modern : analytics.platformEraTimeline;
-  }, [analytics.platformEraTimeline, eraMode]);
-
   const maxYearlyValue =
     metricMode === 'rating'
       ? 100
@@ -48,11 +46,6 @@ export function TimelinesView({
             metricMode === 'count' ? y.completedCount : y.completedSeconds
           )
         );
-
-  const maxSeasonalCount = Math.max(
-    1,
-    ...analytics.seasonalRhythm.map((m) => m.completedCount)
-  );
 
   const activeYear = analytics.availableCompletionYears.includes(selectedYear)
     ? selectedYear
@@ -386,6 +379,15 @@ export function TimelinesView({
         )}
       </section>
 
+      {/* 365-Day Daily Completion Heatmap + Day-of-Week Finishes */}
+      <CompletionHeatmap
+        games={games}
+        year={activeYear}
+        dayOfWeekBreakdown={deep.dayOfWeekBreakdown}
+        datedFullCompletionCount={deep.datedFullCompletionCount}
+        onSelectGame={onSelectGame}
+      />
+
       {/* Completion Length + Playstyle Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         <section aria-labelledby="length-heading" className="console-panel p-5 sm:p-6">
@@ -458,240 +460,6 @@ export function TimelinesView({
           </div>
         </section>
       </div>
-
-      {/* All-Time Seasonal Rhythm & Streaks */}
-      <section aria-labelledby="seasonal-heading" className="console-panel p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 id="seasonal-heading" className="text-lg font-bold text-[#F1F5F9]">
-              All-Time Seasonal Rhythm &amp; Streaks
-            </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">
-              Completions aggregated by calendar month across every dated year
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-4 bg-[#141822] border border-[#2D364A]">
-            <div className="text-xs text-[#94A3B8]">Longest Monthly Streak</div>
-            <div className="mt-1.5 font-mono text-2xl font-semibold text-[#F5A623] tabular-nums">
-              {analytics.monthlyStreak.longestStreakMonths > 0
-                ? `${analytics.monthlyStreak.longestStreakMonths} mo`
-                : '—'}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-[#64748B]">
-              {analytics.monthlyStreak.streakStartLabel && analytics.monthlyStreak.streakEndLabel
-                ? `${analytics.monthlyStreak.streakStartLabel} → ${analytics.monthlyStreak.streakEndLabel}`
-                : 'No month-dated completions'}
-            </div>
-          </div>
-
-          <div className="p-4 bg-[#141822] border border-[#2D364A]">
-            <div className="text-xs text-[#94A3B8]">Best Single Month Ever</div>
-            <div className="mt-1.5 font-mono text-2xl font-semibold text-emerald-400 tabular-nums">
-              {analytics.monthlyStreak.bestMonthLabel ?? '—'}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-[#64748B] tabular-nums">
-              {analytics.monthlyStreak.bestMonthCount > 0
-                ? `${analytics.monthlyStreak.bestMonthCount} games · ${formatHoursDecimal(analytics.monthlyStreak.bestMonthSeconds)}`
-                : '—'}
-            </div>
-          </div>
-
-          <div className="p-4 bg-[#141822] border border-[#2D364A]">
-            <div className="text-xs text-[#94A3B8]">Peak Gaming Season</div>
-            <div className="mt-1.5 font-mono text-2xl font-semibold text-sky-400">
-              {analytics.monthlyStreak.busiestSeasonLabel?.split(' ')[0] ?? '—'}
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-[#64748B] tabular-nums">
-              {analytics.monthlyStreak.busiestSeasonLabel
-                ? `${analytics.monthlyStreak.busiestSeasonLabel} · ${analytics.monthlyStreak.busiestSeasonCount} beat`
-                : '—'}
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2">
-          {analytics.seasonalRhythm.map((m) => {
-            const pct =
-              m.completedCount === 0
-                ? 0
-                : Math.max(8, Math.round((m.completedCount / maxSeasonalCount) * 100));
-            return (
-              <div
-                key={m.month}
-                className="p-2.5 bg-[#141822] border border-[#2D364A] flex flex-col justify-between"
-              >
-                <div className="text-[11px] text-[#94A3B8]">{m.label}</div>
-                <div className="my-2 h-12 flex items-end">
-                  <div
-                    className="w-full bg-[#F5A623]/80"
-                    style={{ height: `${pct}%` }}
-                  />
-                </div>
-                <div className="font-mono text-xs font-semibold text-[#F1F5F9] tabular-nums">
-                  {m.completedCount}
-                </div>
-                <div className="font-mono text-[10px] text-[#64748B] tabular-nums">
-                  {m.completedSeconds > 0 ? formatHoursDecimal(m.completedSeconds) : '—'}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Campaign Pace & Intensity (Start Date -> Completion Date) */}
-      <section aria-labelledby="pace-heading" className="console-panel p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 id="pace-heading" className="text-lg font-bold text-[#F1F5F9]">
-              Campaign Pace &amp; Intensity
-            </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">
-              Real-world calendar span from Start Date to Completion Date ({analytics.campaignPace.timedCampaignCount} fully dated runs)
-            </p>
-          </div>
-          {analytics.campaignPace.medianDays !== null && (
-            <div className="font-mono text-xs text-[#94A3B8] tabular-nums">
-              Median run:{' '}
-              <strong className="text-[#F1F5F9]">{analytics.campaignPace.medianDays}d</strong>
-              {analytics.campaignPace.medianHoursPerDay !== null && (
-                <>
-                  <span aria-hidden="true" className="mx-2 text-[#475569]">·</span>
-                  Median pace:{' '}
-                  <strong className="text-[#F5A623]">
-                    {analytics.campaignPace.medianHoursPerDay}h/day
-                  </strong>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {analytics.campaignPace.timedCampaignCount === 0 ? (
-          <p className="text-xs text-[#94A3B8]">
-            Add both full Start Dates and Completion Dates on HowLongToBeat to track real-world
-            campaign duration and daily pace.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div>
-              <h3 className="text-xs font-bold text-[#F5A623] uppercase tracking-wider mb-3">
-                Fastest High-Hour Marathons (5h+ games)
-              </h3>
-              {analytics.campaignPace.fastestMarathons.length === 0 ? (
-                <p className="text-xs text-[#64748B]">No 5h+ fully dated marathons found.</p>
-              ) : (
-                <div className="divide-y divide-[#2D364A]/70 bg-[#141822] border border-[#2D364A]">
-                  {analytics.campaignPace.fastestMarathons.map((entry) => (
-                    <button
-                      key={entry.game.id}
-                      type="button"
-                      onClick={() => onSelectGame(entry.game)}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#232A3A]/60 transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-[#F1F5F9] truncate">
-                          {entry.game.title}
-                        </div>
-                        <div className="text-[11px] text-[#94A3B8] font-mono tabular-nums">
-                          {formatDuration(entry.game.effectivePlaytimeSeconds)} in {entry.calendarDays}d
-                        </div>
-                      </div>
-                      <span className="font-mono text-xs font-semibold text-[#F5A623] tabular-nums shrink-0">
-                        {entry.hoursPerDay}h/day
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h3 className="text-xs font-bold text-sky-400 uppercase tracking-wider mb-3">
-                Longest Slow-Burn Playthroughs
-              </h3>
-              {analytics.campaignPace.longestSlowBurns.length === 0 ? (
-                <p className="text-xs text-[#64748B]">No multi-week campaigns recorded.</p>
-              ) : (
-                <div className="divide-y divide-[#2D364A]/70 bg-[#141822] border border-[#2D364A]">
-                  {analytics.campaignPace.longestSlowBurns.map((entry) => (
-                    <button
-                      key={entry.game.id}
-                      type="button"
-                      onClick={() => onSelectGame(entry.game)}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#232A3A]/60 transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-[#F1F5F9] truncate">
-                          {entry.game.title}
-                        </div>
-                        <div className="text-[11px] text-[#94A3B8] font-mono tabular-nums">
-                          {entry.game.startDate.raw} → {entry.game.completionDate.raw}
-                        </div>
-                      </div>
-                      <span className="font-mono text-xs font-semibold text-sky-400 tabular-nums shrink-0">
-                        {entry.calendarDays.toLocaleString()}d
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Platform Era Shift */}
-      {visibleEraYears.length > 0 && (
-        <section aria-labelledby="era-heading" className="console-panel p-5 sm:p-6">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-5">
-            <div>
-              <h2 id="era-heading" className="text-lg font-bold text-[#F1F5F9]">
-                Platform Era Shift
-              </h2>
-              <p className="text-xs text-[#94A3B8] mt-0.5">
-                How your primary platforms for completed games shifted across years
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            {[...visibleEraYears].reverse().map((row) => {
-              const palette = ['#F5A623', '#38BDF8', '#22C55E', '#64748B'];
-              return (
-                <div key={row.year} className="grid grid-cols-12 items-center gap-3 text-xs">
-                  <div className="col-span-2 sm:col-span-1 font-mono font-semibold text-[#F1F5F9] tabular-nums">
-                    {row.year}
-                  </div>
-                  <div className="col-span-10 sm:col-span-6">
-                    <div className="h-3.5 w-full flex overflow-hidden bg-[#11141B] border border-[#2D364A]">
-                      {row.topPlatforms.map((seg, i) => (
-                        <div
-                          key={seg.platform}
-                          style={{
-                            width: `${seg.sharePercent}%`,
-                            backgroundColor: palette[i % palette.length],
-                          }}
-                          title={`${seg.platform}: ${seg.count} (${seg.sharePercent}%)`}
-                          className="h-full border-r border-[#11141B] last:border-r-0"
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="col-span-12 sm:col-span-5 font-mono text-[11px] text-[#94A3B8] truncate tabular-nums">
-                    {row.topPlatforms
-                      .map((seg) => `${seg.platform} ${seg.sharePercent}%`)
-                      .join(' · ')}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

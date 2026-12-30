@@ -12,6 +12,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'timelines', label: 'Timelines' },
   { id: 'backlog', label: 'Backlog' },
+  { id: 'insights', label: 'Insights' },
   { id: 'next-game', label: 'Next Game' },
   { id: 'library', label: 'Library' },
 ];
@@ -33,11 +34,11 @@ export function TopBar({ activeView, hasData, onNavigate, onOpenImport }: TopBar
             HLTB DECK
           </a>
 
-          {/* Zone 2: 5 clean single-line text navigation links */}
+          {/* Zone 2: Clean single-line text navigation links */}
           {hasData && (
             <nav
               aria-label="Primary navigation"
-              className="hidden md:flex items-center gap-7"
+              className="hidden md:flex items-center gap-6"
             >
               {NAV_ITEMS.map((item) => {
                 const isActive = activeView === item.id;
@@ -87,7 +88,7 @@ export function TopBar({ activeView, hasData, onNavigate, onOpenImport }: TopBar
       {hasData && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden grid grid-cols-5 gap-1 px-2 py-1.5 bg-[#11141B]"
+          className="md:hidden grid grid-cols-3 gap-1 px-2 py-1.5 bg-[#11141B]"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeView === item.id;
@@ -97,7 +98,7 @@ export function TopBar({ activeView, hasData, onNavigate, onOpenImport }: TopBar
                 type="button"
                 onClick={() => onNavigate(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`px-1 py-2 text-[11px] font-medium text-center transition-colors whitespace-nowrap min-h-[40px] cursor-pointer ${
+                className={`px-1 py-2 text-xs font-medium text-center transition-colors whitespace-nowrap min-h-[38px] cursor-pointer ${
                   isActive
                     ? 'bg-[#232A3A] text-[#F5A623] border border-[#F5A623]/60'
                     : 'text-[#94A3B8] border border-transparent hover:text-[#F1F5F9]'

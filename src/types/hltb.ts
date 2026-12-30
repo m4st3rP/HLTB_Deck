@@ -1,0 +1,256 @@
+export type PrimaryStatus =
+  | 'Playing'
+  | 'Paused'
+  | 'Backlog'
+  | 'Completed'
+  | 'Retired'
+  | 'Unsure';
+
+export interface StatusFlags {
+  playing: boolean;
+  backlog: boolean;
+  replay: boolean;
+  custom1: boolean;
+  paused: boolean;
+  unsure: boolean;
+  completed: boolean;
+  retired: boolean;
+}
+
+export interface PartialDate {
+  raw: string;
+  year: number | null;
+  month: number | null; // 1-12 or null if 00
+  day: number | null;   // 1-31 or null if 00
+  precision: 'full' | 'month' | 'year' | 'none';
+  sortKey: number;      // YYYYMMDD integer or 0
+}
+
+export interface GameEntry {
+  id: string;
+  rowIndex: number;
+  title: string;
+  platform: string; // 'Unassigned' if empty
+  rawPlatform: string;
+  flags: StatusFlags;
+  primaryStatus: PrimaryStatus;
+  activeFlagNames: string[];
+  retiredNotes: string;
+  startDate: PartialDate;
+  completionDate: PartialDate;
+  playthrough: string;
+  progressSeconds: number;
+  mainStorySeconds: number;
+  mainStoryNotes: string;
+  mainPlusSidesSeconds: number;
+  mainPlusSidesNotes: string;
+  completionistSeconds: number;
+  completionistNotes: string;
+  speedAnySeconds: number;
+  speedAnyNotes: string;
+  speed100Seconds: number;
+  speed100Notes: string;
+  coOpSeconds: number;
+  multiPlayerSeconds: number;
+  effectivePlaytimeSeconds: number;
+  generalNotes: string;
+  storefront: string;
+  reviewScore: number | null; // null when 0 or empty (unrated)
+  reviewNotes: string;
+  addedAt: string;
+  addedTimestamp: number | null;
+  updatedAt: string;
+  updatedTimestamp: number | null;
+  hasAnyNotes: boolean;
+  backlogAgeDays: number | null;
+  pausedStaleDays: number | null;
+}
+
+export interface ParseResult {
+  games: GameEntry[];
+  warnings: string[];
+  detectedColumns: string[];
+  referenceTimestamp: number;
+}
+
+export interface StatusSummaryItem {
+  status: PrimaryStatus;
+  count: number;
+  rawFlagCount: number;
+  totalSeconds: number;
+  sharePercent: number;
+}
+
+export interface PlatformSummaryItem {
+  platform: string;
+  totalGames: number;
+  completedGames: number;
+  retiredGames: number;
+  pausedGames: number;
+  backlogGames: number;
+  totalSeconds: number;
+  ratedCount: number;
+  averageRating: number | null;
+}
+
+export interface RatingBucket {
+  score: number; // 10, 20, ..., 100
+  label: string;
+  count: number;
+}
+
+export interface YearlyTimelineItem {
+  year: number;
+  completedCount: number;
+  completedSeconds: number;
+  addedCount: number;
+  cumulativeCompleted: number;
+}
+
+export interface MonthlyActivityItem {
+  month: number; // 1-12
+  label: string;
+  completedCount: number;
+  completedSeconds: number;
+  games: GameEntry[];
+}
+
+export interface DurationBucket {
+  id: string;
+  label: string;
+  count: number;
+  totalSeconds: number;
+}
+
+export interface AgeBucket {
+  id: string;
+  label: string;
+  count: number;
+  games: GameEntry[];
+}
+
+export interface PlaystyleBucket {
+  label: string;
+  count: number;
+  totalSeconds: number;
+}
+
+export interface LibraryAnalytics {
+  totalEntries: number;
+  uniqueTitles: number;
+  completedCount: number;
+  retiredCount: number;
+  playingCount: number;
+  pausedCount: number;
+  pureBacklogCount: number;
+  unsureCount: number;
+  completionRatePercent: number;
+  totalPlaytimeSeconds: number;
+  averageRating: number | null;
+  ratedCount: number;
+  unratedCount: number;
+  statusBreakdown: StatusSummaryItem[];
+  platformBreakdown: PlatformSummaryItem[];
+  ratingHistogram: RatingBucket[];
+  topRatedGames: GameEntry[];
+  currentlyPlaying: GameEntry[];
+  yearlyTimeline: YearlyTimelineItem[];
+  availableCompletionYears: number[];
+  partialCompletionDateCount: number;
+  undatedCompletedCount: number;
+  completionLengthBuckets: DurationBucket[];
+  playstyleBreakdown: PlaystyleBucket[];
+  backlogAgeBuckets: AgeBucket[];
+  oldestBacklogGames: GameEntry[];
+  pausedGames: GameEntry[];
+  totalPausedSeconds: number;
+  retirementDropBuckets: DurationBucket[];
+  allPlatforms: string[];
+}
+
+export type PoolMode = 'both' | 'backlog' | 'paused';
+export type ProgressFilter = 'any' | 'unstarted' | 'under5h' | 'over5h';
+export type AgeBias = 'older' | 'neutral' | 'newer';
+
+export interface PickerFilterConfig {
+  poolMode: PoolMode;
+  platform: string; // 'ALL' or specific platform
+  progressFilter: ProgressFilter;
+  searchQuery: string;
+  excludedIds: string[];
+}
+
+export interface PickerWeightConfig {
+  pausedBoost: number;   // 1.0 to 4.0
+  ageBias: AgeBias;
+  ageStrength: number;   // 1.0 to 3.0
+  sunkTimeBoost: number; // 1.0 to 3.0
+}
+
+export interface WeightedCandidate {
+  game: GameEntry;
+  weight: number;
+  probabilityPercent: number;
+}
+
+export interface TournamentMatchup {
+  id: string;
+  roundIndex: number;
+  matchIndex: number;
+  left: GameEntry;
+  right: GameEntry | null; // null indicates automatic bye
+  winner: GameEntry | null;
+}
+
+export interface TournamentVoteRecord {
+  roundIndex: number;
+  matchIndex: number;
+  winnerId: string;
+}
+
+export interface TournamentState {
+  status: 'active' | 'champion';
+  bracketSize: number;
+  entrants: GameEntry[];
+  rounds: TournamentMatchup[][];
+  currentRoundIndex: number;
+  currentMatchIndex: number;
+  history: TournamentVoteRecord[];
+  champion: GameEntry | null;
+  runnerUp: GameEntry | null;
+  championPath: Array<{ roundLabel: string; defeated: GameEntry }>;
+}
+
+export interface SavedCsvMeta {
+  fileName: string;
+  uploadedAt: string;
+  isCustom: boolean;
+  rowCount: number;
+}
+
+export interface TournamentHistoryEntry {
+  id: string;
+  date: string;
+  winnerId: string;
+  winnerTitle: string;
+  runnerUpTitle: string | null;
+  poolMode: PoolMode;
+  entrantCount: number;
+}
+
+export interface PickerPreferences {
+  shortlistedIds: string[];
+  excludedIds: string[];
+  poolMode: PoolMode;
+  weights: PickerWeightConfig;
+  tournamentHistory: TournamentHistoryEntry[];
+}
+
+export type AppView = 'overview' | 'timelines' | 'backlog' | 'next-game' | 'library';
+
+export interface LibraryDrilldownFilter {
+  status?: PrimaryStatus | 'ALL';
+  platform?: string;
+  year?: number | null;
+  search?: string;
+}

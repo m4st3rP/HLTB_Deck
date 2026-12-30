@@ -1,0 +1,6 @@
+{
+  "name": "HLTB Deck",
+  "description": "GitHub Pages-hostable retro console analytics dashboard and Backlog/Paused next-game decision studio for HowLongToBeat CSV exports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

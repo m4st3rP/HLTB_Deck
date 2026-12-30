@@ -1,0 +1,469 @@
+import { useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import {
+  AppView,
+  GameEntry,
+  LibraryAnalytics,
+  LibraryDrilldownFilter,
+  SavedCsvMeta,
+} from '../types/hltb';
+import { formatDuration, formatHoursDecimal } from '../utils/csvParser';
+import { STATUS_COLORS } from '../utils/statusTheme';
+
+interface OverviewViewProps {
+  analytics: LibraryAnalytics;
+  csvMeta: SavedCsvMeta;
+  onSelectGame: (game: GameEntry) => void;
+  onDrilldownLibrary: (filter: LibraryDrilldownFilter) => void;
+  onNavigate: (view: AppView) => void;
+}
+
+export function OverviewView({
+  analytics,
+  csvMeta,
+  onSelectGame,
+  onDrilldownLibrary,
+  onNavigate,
+}: OverviewViewProps) {
+  const [platformMetric, setPlatformMetric] = useState<'count' | 'hours'>('count');
+  const [showAllPlatforms, setShowAllPlatforms] = useState(false);
+
+  const sortedPlatforms = [...analytics.platformBreakdown].sort((a, b) =>
+    platformMetric === 'count'
+      ? b.totalGames - a.totalGames
+      : b.totalSeconds - a.totalSeconds
+  );
+
+  const visiblePlatforms = showAllPlatforms
+    ? sortedPlatforms
+    : sortedPlatforms.slice(0, 10);
+
+  const maxPlatformValue = Math.max(
+    1,
+    ...visiblePlatforms.map((p) =>
+      platformMetric === 'count' ? p.totalGames : p.totalSeconds
+    )
+  );
+
+  const maxRatingBucket = Math.max(
+    1,
+    ...analytics.ratingHistogram.map((b) => b.count)
+  );
+
+  return (
+    <div className="space-y-8">
+      {/* Section Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#2D364A] pb-5">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#F1F5F9]">
+            Memory Card Overview
+          </h1>
+          <p className="mt-1.5 text-sm text-[#94A3B8]">
+            <span>{csvMeta.fileName}</span>
+            <span aria-hidden="true" className="mx-2 text-[#475569]">·</span>
+            <span className="font-mono tabular-nums">
+              {analytics.totalEntries.toLocaleString()} entries ({analytics.uniqueTitles.toLocaleString()} unique titles)
+            </span>
+            <span aria-hidden="true" className="mx-2 text-[#475569]">·</span>
+            <span>Saved locally in browser</span>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('next-game')}
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#F5A623] bg-[#1A1F2B] border border-[#F5A623]/60 hover:bg-[#232A3A] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+        >
+          <span>Decide Next Game ({analytics.pureBacklogCount + analytics.pausedCount})</span>
+          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Primary KPI Strip */}
+      <section aria-label="Key library metrics" className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="console-panel p-4">
+          <div className="text-xs text-[#94A3B8]">Total Playtime</div>
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold text-[#F1F5F9] tabular-nums">
+            {formatHoursDecimal(analytics.totalPlaytimeSeconds)}
+          </div>
+          <div className="mt-1 text-xs text-[#64748B] font-mono tabular-nums">
+            {Math.round(analytics.totalPlaytimeSeconds / 86400)} days logged
+          </div>
+        </div>
+
+        <div className="console-panel p-4">
+          <div className="text-xs text-[#94A3B8]">Completed</div>
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold text-emerald-400 tabular-nums">
+            {analytics.completedCount}
+          </div>
+          <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
+            {analytics.completionRatePercent}% finish rate vs retired
+          </div>
+        </div>
+
+        <div className="console-panel p-4">
+          <div className="text-xs text-[#94A3B8]">Backlog &amp; Paused</div>
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold text-[#F5A623] tabular-nums">
+            {analytics.pureBacklogCount + analytics.pausedCount}
+          </div>
+          <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
+            {analytics.pureBacklogCount} backlog · {analytics.pausedCount} paused
+          </div>
+        </div>
+
+        <div className="console-panel p-4">
+          <div className="text-xs text-[#94A3B8]">Average Score</div>
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold text-[#F1F5F9] tabular-nums">
+            {analytics.averageRating !== null ? `${analytics.averageRating}` : '—'}
+          </div>
+          <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
+            {analytics.ratedCount} rated · {analytics.unratedCount} unrated
+          </div>
+        </div>
+
+        <div className="console-panel p-4 col-span-2 lg:col-span-1">
+          <div className="text-xs text-[#94A3B8]">Currently Playing</div>
+          <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold text-sky-400 tabular-nums">
+            {analytics.playingCount}
+          </div>
+          <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
+            {analytics.retiredCount} retired · {analytics.unsureCount} unsure
+          </div>
+        </div>
+      </section>
+
+      {/* Status Distribution Strip */}
+      <section aria-labelledby="status-heading" className="console-panel p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 mb-4">
+          <h2 id="status-heading" className="text-lg font-bold text-[#F1F5F9]">
+            Library Status Breakdown
+          </h2>
+          <p className="text-xs text-[#94A3B8]">
+            Mutually exclusive primary status (Paused games are separated from unstarted Backlog). Click any status to inspect.
+          </p>
+        </div>
+
+        {/* Stacked proportional hardware bar */}
+        <div
+          className="h-4 w-full flex overflow-hidden bg-[#11141B] border border-[#2D364A]"
+          role="img"
+          aria-label="Proportional status breakdown bar"
+        >
+          {analytics.statusBreakdown.map((item) => {
+            if (item.count === 0) return null;
+            return (
+              <div
+                key={item.status}
+                style={{
+                  width: `${item.sharePercent}%`,
+                  backgroundColor: STATUS_COLORS[item.status].hex,
+                }}
+                title={`${item.status}: ${item.count} (${item.sharePercent}%)`}
+                className="h-full border-r border-[#11141B] last:border-r-0 transition-opacity hover:opacity-85"
+              />
+            );
+          })}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {analytics.statusBreakdown.map((item) => {
+            const theme = STATUS_COLORS[item.status];
+            return (
+              <button
+                key={item.status}
+                type="button"
+                onClick={() => onDrilldownLibrary({ status: item.status })}
+                className="text-left p-3 bg-[#141822] border border-[#2D364A] hover:border-[#3E4B66] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5A623]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-semibold ${theme.text}`}>{item.status}</span>
+                  <span className="font-mono text-xs text-[#64748B] tabular-nums">
+                    {item.sharePercent}%
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono text-xl font-semibold text-[#F1F5F9] tabular-nums">
+                  {item.count}
+                </div>
+                <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
+                  {formatHoursDecimal(item.totalSeconds)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Main 2-Column Analytics Split: Platforms + Ratings */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Platform Breakdown (7 cols) */}
+        <section
+          aria-labelledby="platform-heading"
+          className="console-panel p-5 sm:p-6 lg:col-span-7 flex flex-col"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h2 id="platform-heading" className="text-lg font-bold text-[#F1F5F9]">
+                Platform Breakdown
+              </h2>
+              <p className="text-xs text-[#94A3B8] mt-0.5">
+                Click any platform to filter the Library table
+              </p>
+            </div>
+
+            <div className="inline-flex bg-[#11141B] border border-[#2D364A] p-0.5">
+              <button
+                type="button"
+                onClick={() => setPlatformMetric('count')}
+                className={`px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  platformMetric === 'count'
+                    ? 'bg-[#232A3A] text-[#F5A623]'
+                    : 'text-[#94A3B8] hover:text-[#F1F5F9]'
+                }`}
+              >
+                By Games
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlatformMetric('hours')}
+                className={`px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  platformMetric === 'hours'
+                    ? 'bg-[#232A3A] text-[#F5A623]'
+                    : 'text-[#94A3B8] hover:text-[#F1F5F9]'
+                }`}
+              >
+                By Hours
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 flex-1">
+            {visiblePlatforms.map((p) => {
+              const val = platformMetric === 'count' ? p.totalGames : p.totalSeconds;
+              const pct = Math.max(2, Math.round((val / maxPlatformValue) * 100));
+              return (
+                <button
+                  key={p.platform}
+                  type="button"
+                  onClick={() => onDrilldownLibrary({ platform: p.platform })}
+                  className="w-full text-left group py-1.5 px-2 -mx-2 hover:bg-[#232A3A]/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5A623]"
+                >
+                  <div className="flex items-baseline justify-between gap-3 text-xs mb-1">
+                    <span className="font-medium text-[#F1F5F9] group-hover:text-[#F5A623] transition-colors truncate">
+                      {p.platform}
+                    </span>
+                    <span className="font-mono text-[#94A3B8] tabular-nums whitespace-nowrap shrink-0">
+                      {platformMetric === 'count' ? (
+                        <>
+                          <strong className="text-[#F1F5F9]">{p.totalGames}</strong> games
+                          <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                          {formatHoursDecimal(p.totalSeconds)}
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-[#F1F5F9]">
+                            {formatHoursDecimal(p.totalSeconds)}
+                          </strong>
+                          <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                          {p.totalGames} games
+                        </>
+                      )}
+                      {p.averageRating !== null && (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                          Avg {p.averageRating}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full bg-[#11141B] border border-[#2D364A]">
+                    <div
+                      className="h-full bg-[#F5A623]/85 group-hover:bg-[#F5A623] transition-colors"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {sortedPlatforms.length > 10 && (
+            <div className="mt-4 pt-3 border-t border-[#2D364A]">
+              <button
+                type="button"
+                onClick={() => setShowAllPlatforms((prev) => !prev)}
+                className="text-xs font-medium text-[#F5A623] hover:text-[#FBBF49] cursor-pointer"
+              >
+                {showAllPlatforms
+                  ? 'Show top 10 platforms'
+                  : `Show all ${sortedPlatforms.length} platforms`}
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Rating Distribution + 100-Score Showcase (5 cols) */}
+        <section
+          aria-labelledby="ratings-heading"
+          className="console-panel p-5 sm:p-6 lg:col-span-5 flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-baseline justify-between gap-2 mb-5">
+              <div>
+                <h2 id="ratings-heading" className="text-lg font-bold text-[#F1F5F9]">
+                  Review Score Distribution
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-0.5">
+                  Scores 10–100 across {analytics.ratedCount} rated entries (0 / unrated excluded)
+                </p>
+              </div>
+              <span className="font-mono text-sm font-semibold text-[#F5A623] tabular-nums">
+                Avg {analytics.averageRating ?? '—'}
+              </span>
+            </div>
+
+            {/* Vertical Bar Histogram */}
+            <div className="h-44 flex items-end gap-2 pt-5 pb-1 px-2 bg-[#11141B] border border-[#2D364A]">
+              {analytics.ratingHistogram.map((bucket) => {
+                const heightPct =
+                  bucket.count === 0
+                    ? 0
+                    : Math.max(6, Math.round((bucket.count / maxRatingBucket) * 100));
+                const barColor =
+                  bucket.score >= 80
+                    ? '#22C55E'
+                    : bucket.score >= 50
+                      ? '#F5A623'
+                      : '#F43F5E';
+
+                return (
+                  <div
+                    key={bucket.score}
+                    className="flex-1 h-full flex flex-col items-center justify-end gap-1"
+                  >
+                    <span className="font-mono text-[10px] text-[#94A3B8] tabular-nums">
+                      {bucket.count > 0 ? bucket.count : ''}
+                    </span>
+                    <div className="w-full flex-1 flex items-end">
+                      <div
+                        className="w-full transition-opacity hover:opacity-85"
+                        style={{
+                          height: `${heightPct}%`,
+                          backgroundColor: barColor,
+                        }}
+                        title={`Score ${bucket.score}: ${bucket.count} games`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2 px-2 mt-1.5">
+              {analytics.ratingHistogram.map((bucket) => (
+                <div
+                  key={bucket.score}
+                  className="flex-1 text-center font-mono text-[11px] text-[#94A3B8] tabular-nums"
+                >
+                  {bucket.label}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Hall of Fame (Top Rated 90-100) */}
+          <div className="mt-6 pt-5 border-t border-[#2D364A]">
+            <div className="flex items-baseline justify-between mb-3">
+              <h3 className="text-sm font-bold text-[#F1F5F9]">
+                Top Rated Favorites (90–100)
+              </h3>
+              <span className="font-mono text-xs text-[#94A3B8] tabular-nums">
+                {analytics.topRatedGames.length} total
+              </span>
+            </div>
+
+            <div className="divide-y divide-[#2D364A]/70">
+              {analytics.topRatedGames.slice(0, 6).map((game) => (
+                <button
+                  key={game.id}
+                  type="button"
+                  onClick={() => onSelectGame(game)}
+                  className="w-full py-2 flex items-center justify-between gap-3 text-left hover:bg-[#232A3A]/60 px-2 -mx-2 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#F1F5F9] truncate">
+                      {game.title}
+                    </div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {game.platform}
+                      {game.effectivePlaytimeSeconds > 0 && (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                          <span className="font-mono tabular-nums">
+                            {formatDuration(game.effectivePlaytimeSeconds, true)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-emerald-400 tabular-nums shrink-0">
+                    {game.reviewScore}/100
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Currently Playing Strip */}
+      <section aria-labelledby="playing-heading" className="console-panel p-5 sm:p-6">
+        <div className="flex items-baseline justify-between gap-3 mb-4">
+          <h2 id="playing-heading" className="text-lg font-bold text-[#F1F5F9]">
+            Currently Active Slots
+          </h2>
+          <span className="font-mono text-xs text-sky-400 tabular-nums">
+            {analytics.currentlyPlaying.length} active
+          </span>
+        </div>
+
+        {analytics.currentlyPlaying.length === 0 ? (
+          <p className="text-sm text-[#94A3B8]">
+            No games are currently marked as Playing in this CSV export.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {analytics.currentlyPlaying.map((game) => (
+              <button
+                key={game.id}
+                type="button"
+                onClick={() => onSelectGame(game)}
+                className="text-left p-4 bg-[#141822] border border-[#2D364A] hover:border-sky-400/60 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#F5A623]"
+              >
+                <div className="font-medium text-sm text-[#F1F5F9] truncate">
+                  {game.title}
+                </div>
+                <div className="mt-1.5 text-xs text-[#94A3B8]">
+                  <span>{game.platform}</span>
+                  <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                  <span className="font-mono text-sky-400 tabular-nums">
+                    {formatDuration(game.effectivePlaytimeSeconds)}
+                  </span>
+                  {game.flags.completed && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-[#475569]">·</span>
+                      <span className="text-emerald-400">Also Completed</span>
+                    </>
+                  )}
+                </div>
+                {game.startDate.raw && (
+                  <div className="mt-2 font-mono text-[11px] text-[#64748B] tabular-nums">
+                    Started {game.startDate.raw}
+                  </div>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

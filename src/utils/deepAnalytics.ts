@@ -10,7 +10,6 @@ import {
   MultitaskingSummary,
   NoteKeywordItem,
   NotesMiningSummary,
-  PartialDate,
   PlaystyleRatingItem,
   QualityTimeTier,
   ScatterGamePoint,
@@ -18,23 +17,15 @@ import {
   StatusScoreComparisonBucket,
   YearlyHighlightsItem,
 } from '../types/hltb';
-
-const MS_PER_DAY = 86_400_000;
-
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
+import {
+  MONTH_LABELS,
+  MS_PER_DAY,
+  averageScoreOf,
+  classifyPlaystyle,
+  fullPartialDateToMs,
+  inScoreBucket,
+  medianOf,
+} from './metricsHelpers';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -147,24 +138,6 @@ const STOPWORDS = new Set([
   'lot',
 ]);
 
-function fullDateToMs(d: PartialDate): number | null {
-  if (d.precision !== 'full' || !d.year || !d.month || !d.day) return null;
-  return Date.UTC(d.year, d.month - 1, d.day);
-}
-
-function avgScore(list: GameEntry[]): number | null {
-  const rated = list.filter((g) => g.reviewScore !== null);
-  if (rated.length === 0) return null;
-  const total = rated.reduce((s, g) => s + (g.reviewScore ?? 0), 0);
-  return Math.round((total / rated.length) * 10) / 10;
-}
-
-function medianOf(sorted: number[]): number | null {
-  if (sorted.length === 0) return null;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 function extractTopKeywords(
   texts: string[],
   source: 'retired' | 'general',
@@ -262,7 +235,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
     {
       id: 'disliked',
       label: 'Regrets',
-      rangeLabel: '10–39',
+      rangeLabel: '1–39',
       colorHex: '#F43F5E',
       match: (g) => g.reviewScore !== null && g.reviewScore < 40,
     },
@@ -290,17 +263,11 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
     };
   });
 
-  // 3. Completed vs. Retired Score Comparison + Playstyle Rating Matrix
+  // 3. Completed vs. Retired Score Comparison + Playstyle Rating Matrix (shared classifier)
   const completedRated = games.filter((g) => g.flags.completed && g.reviewScore !== null);
   const retiredRated = games.filter(
     (g) => g.primaryStatus === 'Retired' && g.reviewScore !== null
   );
-
-  const inScoreBucket = (scoreVal: number, bucket: number) => {
-    if (bucket === 10) return scoreVal >= 1 && scoreVal <= 15;
-    if (bucket === 100) return scoreVal >= 96 && scoreVal <= 100;
-    return scoreVal >= bucket - 4 && scoreVal <= bucket + 5;
-  };
 
   const scoreBuckets: StatusScoreComparisonBucket[] = [
     10, 20, 30, 40, 50, 60, 70, 80, 90, 100,
@@ -311,34 +278,22 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
     retiredCount: retiredRated.filter((g) => inScoreBucket(g.reviewScore ?? 0, score)).length,
   }));
 
-  const playstyleGroups = new Map<string, GameEntry[]>();
-  const addPlaystyleGroup = (label: string, g: GameEntry) => {
-    const list = playstyleGroups.get(label) ?? [];
-    list.push(g);
-    playstyleGroups.set(label, list);
-  };
-
+  const playstyleGroups = new Map<string, { games: GameEntry[]; totalSeconds: number }>();
   for (const g of games.filter((entry) => entry.flags.completed)) {
-    if (g.completionistSeconds > 0) {
-      addPlaystyleGroup('Completionist', g);
-    } else if (g.mainPlusSidesSeconds > 0) {
-      addPlaystyleGroup('Main + Sides', g);
-    } else if (g.mainStorySeconds > 0) {
-      addPlaystyleGroup('Main Story', g);
-    } else if (g.multiPlayerSeconds > 0 || g.coOpSeconds > 0) {
-      addPlaystyleGroup('Multi-Player / Co-Op', g);
-    } else {
-      addPlaystyleGroup('General Progress', g);
-    }
+    const { label, seconds } = classifyPlaystyle(g);
+    const cur = playstyleGroups.get(label) ?? { games: [], totalSeconds: 0 };
+    cur.games.push(g);
+    cur.totalSeconds += seconds;
+    playstyleGroups.set(label, cur);
   }
 
   const playstyleRatings: PlaystyleRatingItem[] = Array.from(playstyleGroups.entries())
-    .map(([label, list]) => ({
+    .map(([label, { games: list, totalSeconds }]) => ({
       label,
       count: list.length,
       ratedCount: list.filter((g) => g.reviewScore !== null).length,
-      averageRating: avgScore(list),
-      totalSeconds: list.reduce((s, g) => s + g.effectivePlaytimeSeconds, 0),
+      averageRating: averageScoreOf(list),
+      totalSeconds,
     }))
     .sort((a, b) => (b.averageRating ?? -1) - (a.averageRating ?? -1));
 
@@ -408,7 +363,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
   let datedFullCompletionCount = 0;
   for (const g of games) {
     if (!g.flags.completed) continue;
-    const ms = fullDateToMs(g.completionDate);
+    const ms = fullPartialDateToMs(g.completionDate);
     if (ms === null) continue;
     datedFullCompletionCount += 1;
     const utcDay = new Date(ms).getUTCDay(); // 0=Sun..6=Sat
@@ -457,7 +412,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
       };
     });
 
-  // 7. Multitasking / Concurrency Analysis (overlapping [Start, End] spans)
+  // 7. Multitasking / Concurrency Analysis via O(N log N) sweep-line over true simultaneous dates
   interface ActiveInterval {
     game: GameEntry;
     startMs: number;
@@ -466,58 +421,67 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
 
   const intervals: ActiveInterval[] = [];
   for (const g of games) {
-    const startMs = fullDateToMs(g.startDate);
+    const startMs = fullPartialDateToMs(g.startDate);
     if (startMs === null) continue;
-    let endMs = fullDateToMs(g.completionDate);
+    let endMs = fullPartialDateToMs(g.completionDate);
     if (endMs === null && g.primaryStatus === 'Retired' && g.updatedTimestamp) {
-      endMs = g.updatedTimestamp;
+      // Snap retired update timestamp to UTC date midnight so day-level overlap is consistent
+      const dt = new Date(g.updatedTimestamp);
+      endMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
     }
     if (endMs === null || endMs < startMs) continue;
     const spanDays = (endMs - startMs) / MS_PER_DAY;
-    if (spanDays > 1825) continue; // Ignore multi-decade outliers for concurrency
+    if (spanDays > 1825) continue; // Ignore multi-year outliers for concurrency
     intervals.push({ game: g, startMs, endMs });
   }
 
-  // Monthly active game sets to find peak multitasking month
-  const monthActiveMap = new Map<number, GameEntry[]>();
+  interface SweepEvent {
+    time: number;
+    delta: 1 | -1;
+    game: GameEntry;
+  }
+
+  const events: SweepEvent[] = [];
   for (const iv of intervals) {
-    const startD = new Date(iv.startMs);
-    const endD = new Date(iv.endMs);
-    const startYm = startD.getUTCFullYear() * 12 + startD.getUTCMonth();
-    const endYm = endD.getUTCFullYear() * 12 + endD.getUTCMonth();
-    const cappedEndYm = Math.min(endYm, startYm + 36);
-    for (let ym = startYm; ym <= cappedEndYm; ym++) {
-      const arr = monthActiveMap.get(ym) ?? [];
-      arr.push(iv.game);
-      monthActiveMap.set(ym, arr);
-    }
+    // Inclusive [startMs, endMs] day spans: end fires 1ms after endMs midnight so same-day
+    // start+finish counts as overlapping, while adjacent days (May 11 end, May 12 start) do not.
+    events.push({ time: iv.startMs, delta: 1, game: iv.game });
+    events.push({ time: iv.endMs + 1, delta: -1, game: iv.game });
   }
+  events.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.delta - b.delta));
 
+  const activeSet = new Set<GameEntry>();
+  const peakSimultaneousByGame = new Map<string, number>();
   let peakConcurrent = 0;
-  let peakYm: number | null = null;
-  let peakMonthGames: GameEntry[] = [];
-  for (const [ym, arr] of monthActiveMap.entries()) {
-    if (arr.length > peakConcurrent) {
-      peakConcurrent = arr.length;
-      peakYm = ym;
-      peakMonthGames = arr;
-    }
-  }
+  let peakTimeMs: number | null = null;
+  let peakSnapshotGames: GameEntry[] = [];
 
-  // Per-game overlap count (how many total games overlapped with this run, including itself)
-  const overlapCounts: Array<{ game: GameEntry; concurrentCount: number }> = intervals.map(
-    (iv) => {
-      let overlap = 0;
-      for (const other of intervals) {
-        if (other.startMs <= iv.endMs && other.endMs >= iv.startMs) {
-          overlap += 1;
+  for (const ev of events) {
+    if (ev.delta === 1) {
+      activeSet.add(ev.game);
+      const curSize = activeSet.size;
+      for (const activeGame of activeSet) {
+        const prev = peakSimultaneousByGame.get(activeGame.id) ?? 1;
+        if (curSize > prev) {
+          peakSimultaneousByGame.set(activeGame.id, curSize);
         }
       }
-      return { game: iv.game, concurrentCount: overlap };
+      if (curSize > peakConcurrent) {
+        peakConcurrent = curSize;
+        peakTimeMs = ev.time;
+        peakSnapshotGames = Array.from(activeSet);
+      }
+    } else {
+      activeSet.delete(ev.game);
     }
-  );
+  }
 
-  const sortedOverlaps = overlapCounts.map((o) => o.concurrentCount).sort((a, b) => a - b);
+  const concurrencyCounts = intervals.map((iv) => ({
+    game: iv.game,
+    concurrentCount: peakSimultaneousByGame.get(iv.game.id) ?? 1,
+  }));
+
+  const sortedOverlaps = concurrencyCounts.map((o) => o.concurrentCount).sort((a, b) => a - b);
   const concurrencyDefs: Array<{ id: string; label: string; min: number; max: number }> = [
     { id: 'solo', label: 'Focused (1–2 games)', min: 1, max: 3 },
     { id: 'moderate', label: 'Balanced (3–4 games)', min: 3, max: 5 },
@@ -525,7 +489,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
   ];
 
   const concurrencyBuckets: ConcurrencyBucket[] = concurrencyDefs.map((def) => {
-    const matched = overlapCounts
+    const matched = concurrencyCounts
       .filter((o) => o.concurrentCount >= def.min && o.concurrentCount < def.max)
       .map((o) => o.game);
     const comp = matched.filter((g) => g.flags.completed).length;
@@ -538,20 +502,26 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
       completedCount: comp,
       retiredCount: ret,
       finishRatePercent: decided > 0 ? Math.round((comp / decided) * 1000) / 10 : null,
-      averageRating: avgScore(matched),
+      averageRating: averageScoreOf(matched),
     };
   });
+
+  const peakMonthLabel =
+    peakTimeMs !== null
+      ? (() => {
+          const dt = new Date(peakTimeMs);
+          return `${MONTH_LABELS[dt.getUTCMonth()]} ${dt.getUTCFullYear()}`;
+        })()
+      : null;
 
   const multitasking: MultitaskingSummary = {
     analyzedRunsCount: intervals.length,
     medianConcurrent:
       sortedOverlaps.length > 0 ? Math.round((medianOf(sortedOverlaps) ?? 1) * 10) / 10 : null,
     peakConcurrent,
-    peakMonthLabel:
-      peakYm !== null
-        ? `${MONTH_LABELS[peakYm % 12]} ${Math.floor(peakYm / 12)}`
-        : null,
-    peakMonthGames: peakMonthGames.slice(0, 8),
+    peakMonthLabel,
+    peakMonthGames: peakSnapshotGames.slice(0, 8),
+    peakMonthTotalGames: peakSnapshotGames.length,
     buckets: concurrencyBuckets,
   };
 
@@ -566,7 +536,18 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
     const social = g.coOpSeconds + g.multiPlayerSeconds;
     coOpSeconds += g.coOpSeconds;
     multiPlayerSeconds += g.multiPlayerSeconds;
-    const soloPart = Math.max(0, g.effectivePlaytimeSeconds - social);
+
+    const explicitSolo = Math.max(
+      g.mainStorySeconds,
+      g.mainPlusSidesSeconds,
+      g.completionistSeconds,
+      g.speedAnySeconds,
+      g.speed100Seconds
+    );
+    const soloPart =
+      g.progressSeconds > 0
+        ? Math.max(explicitSolo, Math.max(0, g.progressSeconds - social))
+        : explicitSolo;
     soloSeconds += soloPart;
 
     if (social > 0) {
@@ -610,7 +591,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
       .slice(0, 8),
   };
 
-  // 9. Personal GOTY & "Year's Boss" Timeline
+  // 9. Personal GOTY & "Year's Boss" Timeline (unsliced gotyGames so tied counts are exact)
   const completedByYearMap = new Map<number, GameEntry[]>();
   for (const g of datedCompleted) {
     const y = g.completionDate.year!;
@@ -629,7 +610,6 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
           ? rated
               .filter((g) => g.reviewScore === maxScore)
               .sort((a, b) => b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds)
-              .slice(0, 3)
           : [];
 
       const timed = list
@@ -645,7 +625,7 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
       };
     });
 
-  // 10. Notes & Retirement Reason Mining
+  // 10. Notes & Retirement Reason Mining (all 8 note fields represented in longestNotesGames)
   const gamesWithAnyNotes = games.filter((g) => g.hasAnyNotes).length;
   const gamesWithGeneralNotes = games.filter((g) => g.generalNotes.length > 0).length;
   const gamesWithReviewNotes = games.filter((g) => g.reviewNotes.length > 0).length;
@@ -653,7 +633,16 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
 
   const longestNotesGames = games
     .map((g) => {
-      const combined = [g.generalNotes, g.reviewNotes, g.retiredNotes]
+      const combined = [
+        g.generalNotes,
+        g.reviewNotes,
+        g.retiredNotes,
+        g.mainStoryNotes,
+        g.mainPlusSidesNotes,
+        g.completionistNotes,
+        g.speedAnyNotes,
+        g.speed100Notes,
+      ]
         .filter(Boolean)
         .join(' · ');
       return {
@@ -692,9 +681,9 @@ export function computeDeepAnalytics(games: GameEntry[]): DeepAnalytics {
     quadrantCounts,
     qualityTimeTiers,
     completedVsRetiredScores: {
-      completedAvg: avgScore(completedRated),
+      completedAvg: averageScoreOf(completedRated),
       completedRatedCount: completedRated.length,
-      retiredAvg: avgScore(retiredRated),
+      retiredAvg: averageScoreOf(retiredRated),
       retiredRatedCount: retiredRated.length,
       buckets: scoreBuckets,
     },

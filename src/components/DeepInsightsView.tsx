@@ -69,9 +69,11 @@ export function DeepInsightsView({
             return (
               <button
                 key={tab.id}
+                id={`insights-tab-${tab.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="insights-chapter-panel"
                 onClick={() => setChapter(tab.id)}
                 className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
@@ -86,6 +88,12 @@ export function DeepInsightsView({
         </div>
       </div>
 
+      <div
+        id="insights-chapter-panel"
+        role="tabpanel"
+        aria-labelledby={`insights-tab-${chapter}`}
+        className="space-y-8"
+      >
       {/* Chapter 1: Ratings & Value */}
       {(chapter === 'all' || chapter === 'ratings') && (
         <div className="space-y-4">
@@ -162,6 +170,7 @@ export function DeepInsightsView({
           />
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -26,9 +26,11 @@ export function TimelinesView({
 }: TimelinesViewProps) {
   const [eraMode, setEraMode] = useState<'modern' | 'all'>('modern');
   const [metricMode, setMetricMode] = useState<'count' | 'hours' | 'rating'>('count');
+  const currentYear = new Date().getFullYear();
+  const hasDatedYears = analytics.availableCompletionYears.length > 0;
   const [selectedYear, setSelectedYear] = useState<number>(() => {
     const latest = analytics.availableCompletionYears[0];
-    return latest ?? 2026;
+    return latest ?? currentYear;
   });
 
   const visibleYears = useMemo(() => {
@@ -49,7 +51,7 @@ export function TimelinesView({
 
   const activeYear = analytics.availableCompletionYears.includes(selectedYear)
     ? selectedYear
-    : (analytics.availableCompletionYears[0] ?? 2026);
+    : (analytics.availableCompletionYears[0] ?? currentYear);
 
   const monthlyData = useMemo(
     () => computeMonthlyBreakdown(games, activeYear),
@@ -133,7 +135,7 @@ export function TimelinesView({
                   : 'text-[#94A3B8] hover:text-[#F1F5F9]'
               }`}
             >
-              2020–2026 Era
+              2020+ Era
             </button>
             <button
               type="button"
@@ -186,10 +188,24 @@ export function TimelinesView({
         </div>
       </div>
 
-      {/* Yearly Bar Chart */}
-      <section aria-labelledby="yearly-heading" className="console-panel p-5 sm:p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+      {/* Yearly & Monthly Dated Completions */}
+      {!hasDatedYears ? (
+        <section aria-labelledby="yearly-heading" className="console-panel p-6 sm:p-8 text-center">
           <h2 id="yearly-heading" className="text-lg font-bold text-[#F1F5F9]">
+            No Dated Completions Yet
+          </h2>
+          <p className="mt-2 text-xs text-[#94A3B8] max-w-lg mx-auto leading-relaxed">
+            None of the completed entries in this CSV have a Completion Date recorded. Add
+            completion dates on HowLongToBeat to unlock yearly trends, monthly rhythms, and the
+            365-day heatmap.
+          </p>
+        </section>
+      ) : (
+        <>
+          {/* Yearly Bar Chart */}
+          <section aria-labelledby="yearly-heading" className="console-panel p-5 sm:p-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+              <h2 id="yearly-heading" className="text-lg font-bold text-[#F1F5F9]">
             {metricMode === 'count'
               ? 'Games Completed per Year'
               : metricMode === 'hours'
@@ -379,14 +395,16 @@ export function TimelinesView({
         )}
       </section>
 
-      {/* 365-Day Daily Completion Heatmap + Day-of-Week Finishes */}
-      <CompletionHeatmap
-        games={games}
-        year={activeYear}
-        dayOfWeekBreakdown={deep.dayOfWeekBreakdown}
-        datedFullCompletionCount={deep.datedFullCompletionCount}
-        onSelectGame={onSelectGame}
-      />
+          {/* 365-Day Daily Completion Heatmap + Day-of-Week Finishes */}
+          <CompletionHeatmap
+            games={games}
+            year={activeYear}
+            dayOfWeekBreakdown={deep.dayOfWeekBreakdown}
+            datedFullCompletionCount={deep.datedFullCompletionCount}
+            onSelectGame={onSelectGame}
+          />
+        </>
+      )}
 
       {/* Completion Length + Playstyle Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">

@@ -32,7 +32,7 @@ export function filterPickerCandidates(
     if (filter.progressFilter === 'over5h' && hours < 5) return false;
 
     if (q) {
-      const hay = `${g.title} ${g.platform} ${g.generalNotes}`.toLowerCase();
+      const hay = `${g.title} ${g.platform} ${g.storefront} ${g.generalNotes} ${g.reviewNotes}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
 
@@ -133,6 +133,53 @@ export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+/**
+ * Resolves all byes in Round 0 so Round 1 always starts with an exact power-of-2
+ * field (no entrant ever receives consecutive byes in later rounds).
+ */
+function buildFirstRoundMatchups(entrants: GameEntry[]): TournamentMatchup[] {
+  const n = entrants.length;
+  const lowerPow2 = Math.pow(2, Math.floor(Math.log2(n)));
+
+  // Exact power of 2: standard pairwise Round 0 with zero byes
+  if (n === lowerPow2) {
+    return buildRoundMatchups(entrants, 0);
+  }
+
+  // Non-power of 2: `prelimMatches` pairs play in Round 0; remaining entrants receive a Round 0 bye.
+  // Total advancing winners = prelimMatches + (n - 2 * prelimMatches) = lowerPow2 (exact power of 2).
+  const prelimMatches = n - lowerPow2;
+  const matchups: TournamentMatchup[] = [];
+  let idx = 0;
+
+  for (let m = 0; m < prelimMatches; m++) {
+    const left = entrants[idx++];
+    const right = entrants[idx++];
+    matchups.push({
+      id: `r0-m${matchups.length}`,
+      roundIndex: 0,
+      matchIndex: matchups.length,
+      left,
+      right,
+      winner: null,
+    });
+  }
+
+  while (idx < n) {
+    const byeEntrant = entrants[idx++];
+    matchups.push({
+      id: `r0-m${matchups.length}`,
+      roundIndex: 0,
+      matchIndex: matchups.length,
+      left: byeEntrant,
+      right: null,
+      winner: byeEntrant,
+    });
+  }
+
+  return matchups;
 }
 
 function buildRoundMatchups(entrants: GameEntry[], roundIndex: number): TournamentMatchup[] {
@@ -239,11 +286,12 @@ export function createTournament(
       : Math.min(shuffled.length, Math.max(2, requestedSize));
 
   const entrants = shuffled.slice(0, count);
-  const firstRound = buildRoundMatchups(entrants, 0);
+  const firstRound = buildFirstRoundMatchups(entrants);
   const advanced = advanceRoundsIfNeeded([firstRound]);
   const next = findNextPlayableMatch(advanced.rounds, 0);
 
   return {
+    id: `t-${Date.now()}-${Math.floor(rng() * 1_000_000)}`,
     status: advanced.champion ? 'champion' : 'active',
     bracketSize: entrants.length,
     entrants,
@@ -333,26 +381,24 @@ export function undoTournamentVote(state: TournamentState): TournamentState {
   if (state.history.length === 0) return state;
 
   const remainingHistory = state.history.slice(0, -1);
-  // Deterministically replay remaining history from entrants
-  const firstRound = buildRoundMatchups(state.entrants, 0);
+  // Deterministically replay remaining history from entrants with Round-0 bye structure
+  const firstRound = buildFirstRoundMatchups(state.entrants);
+  const advanced = advanceRoundsIfNeeded([firstRound]);
+  const initialPos = findNextPlayableMatch(advanced.rounds, 0);
+
   let rebuilt: TournamentState = {
-    status: 'active',
+    id: state.id,
+    status: advanced.champion ? 'champion' : 'active',
     bracketSize: state.entrants.length,
     entrants: state.entrants,
-    rounds: [firstRound],
-    currentRoundIndex: 0,
-    currentMatchIndex: 0,
+    rounds: advanced.rounds,
+    currentRoundIndex: initialPos?.roundIndex ?? 0,
+    currentMatchIndex: initialPos?.matchIndex ?? 0,
     history: [],
-    champion: null,
-    runnerUp: null,
-    championPath: [],
+    champion: advanced.champion,
+    runnerUp: advanced.runnerUp,
+    championPath: buildChampionPath(advanced.rounds, advanced.champion),
   };
-
-  const initialPos = findNextPlayableMatch(rebuilt.rounds, 0);
-  if (initialPos) {
-    rebuilt.currentRoundIndex = initialPos.roundIndex;
-    rebuilt.currentMatchIndex = initialPos.matchIndex;
-  }
 
   for (const vote of remainingHistory) {
     const cur = getCurrentMatchup(rebuilt);

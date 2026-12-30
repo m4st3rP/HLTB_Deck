@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, X } from 'lucide-react';
 import {
   AppView,
   GameEntry,
@@ -12,7 +13,9 @@ import { parseHltbCsv } from './utils/csvParser';
 import { computeAnalytics } from './utils/analytics';
 import { computeDeepAnalytics } from './utils/deepAnalytics';
 import {
+  clearAllLocalData,
   clearSavedCsv,
+  DEFAULT_PICKER_PREFS,
   loadPickerPreferences,
   loadSavedCsv,
   saveCustomCsv,
@@ -21,13 +24,24 @@ import {
 import { TopBar } from './components/TopBar';
 import { EmptyLibraryView } from './components/EmptyLibraryView';
 import { OverviewView } from './components/OverviewView';
-import { TimelinesView } from './components/TimelinesView';
-import { BacklogView } from './components/BacklogView';
-import { DeepInsightsView } from './components/DeepInsightsView';
-import { NextGameView } from './components/NextGameView';
-import { LibraryView } from './components/LibraryView';
 import { GameInspectorDrawer } from './components/GameInspectorDrawer';
 import { ImportCsvModal } from './components/ImportCsvModal';
+
+const TimelinesView = lazy(() =>
+  import('./components/TimelinesView').then((m) => ({ default: m.TimelinesView }))
+);
+const BacklogView = lazy(() =>
+  import('./components/BacklogView').then((m) => ({ default: m.BacklogView }))
+);
+const DeepInsightsView = lazy(() =>
+  import('./components/DeepInsightsView').then((m) => ({ default: m.DeepInsightsView }))
+);
+const NextGameView = lazy(() =>
+  import('./components/NextGameView').then((m) => ({ default: m.NextGameView }))
+);
+const LibraryView = lazy(() =>
+  import('./components/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
 
 const VALID_VIEWS: AppView[] = [
   'overview',
@@ -65,6 +79,16 @@ function loadInitialLibrary(): { games: GameEntry[]; meta: SavedCsvMeta | null }
   }
 }
 
+function ViewFallback() {
+  return (
+    <div className="console-panel p-8 text-center">
+      <p className="text-xs font-mono uppercase tracking-[0.16em] text-[#94A3B8]">
+        Loading Deck Module…
+      </p>
+    </div>
+  );
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>(parseHashView);
   const [library, setLibrary] = useState<{ games: GameEntry[]; meta: SavedCsvMeta | null }>(
@@ -72,8 +96,11 @@ export default function App() {
   );
 
   const [prefs, setPrefs] = useState<PickerPreferences>(() => loadPickerPreferences());
+  const shouldPersistPrefsRef = useRef(false);
+
   const [selectedGame, setSelectedGame] = useState<GameEntry | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [storageWarning, setStorageWarning] = useState(false);
 
   const [libraryDrilldown, setLibraryDrilldown] = useState<LibraryDrilldownFilter | null>(null);
   const [pickerInitialPool, setPickerInitialPool] = useState<PoolMode | null>(null);
@@ -81,6 +108,12 @@ export default function App() {
   const games = library.games;
   const csvMeta = library.meta;
   const hasData = games.length > 0 && csvMeta !== null;
+
+  // Persist picker preferences outside state updater functions
+  useEffect(() => {
+    if (!shouldPersistPrefsRef.current) return;
+    savePickerPreferences(prefs);
+  }, [prefs]);
 
   // Hash-based routing for GitHub Pages refresh safety
   useEffect(() => {
@@ -100,28 +133,31 @@ export default function App() {
 
   const updatePrefs = useCallback(
     (updater: (prev: PickerPreferences) => PickerPreferences) => {
-      setPrefs((prev) => {
-        const next = updater(prev);
-        savePickerPreferences(next);
-        return next;
-      });
+      shouldPersistPrefsRef.current = true;
+      setPrefs(updater);
     },
     []
   );
 
   const handleCommitCsv = useCallback(
     (rawText: string, fileName: string, parsed: ParseResult) => {
-      const meta = saveCustomCsv(rawText, fileName, parsed.games.length);
+      const { meta, persisted } = saveCustomCsv(rawText, fileName, parsed.games.length);
       setLibrary({ games: parsed.games, meta });
+      setStorageWarning(!persisted);
       setSelectedGame(null);
     },
     []
   );
 
   const handleClearSavedCsv = useCallback(() => {
-    clearSavedCsv();
+    shouldPersistPrefsRef.current = false;
+    clearAllLocalData();
     setLibrary({ games: [], meta: null });
+    setPrefs(DEFAULT_PICKER_PREFS);
     setSelectedGame(null);
+    setStorageWarning(false);
+    setLibraryDrilldown(null);
+    setPickerInitialPool(null);
   }, []);
 
   const handleDrilldownLibrary = useCallback(
@@ -170,8 +206,14 @@ export default function App() {
     [updatePrefs]
   );
 
+  const needsDeepAnalytics = hasData && (activeView === 'timelines' || activeView === 'insights');
   const analytics = useMemo(() => computeAnalytics(games), [games]);
-  const deepAnalytics = useMemo(() => computeDeepAnalytics(games), [games]);
+  const deepAnalytics = useMemo(
+    () => (needsDeepAnalytics ? computeDeepAnalytics(games) : null),
+    [games, needsDeepAnalytics]
+  );
+
+  const isOverlayOpen = Boolean(selectedGame) || importOpen;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#11141B] text-[#F1F5F9]">
@@ -183,10 +225,34 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 py-7 sm:py-9">
+        {storageWarning && hasData && (
+          <div
+            role="status"
+            className="mb-6 bg-[#F5A623]/10 border border-[#F5A623]/40 px-4 py-3 flex items-start justify-between gap-3 text-xs text-[#F1F5F9]"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[#F5A623] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                Your CSV loaded in memory for this session, but browser storage could not persist it
+                (likely exceeding the ~5 MB <span className="font-mono">localStorage</span> quota or
+                running in private mode). Refreshing the page will require importing again.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStorageWarning(false)}
+              aria-label="Dismiss storage warning"
+              className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {!hasData ? (
           <EmptyLibraryView onCommitCsv={handleCommitCsv} />
         ) : (
-          <>
+          <Suspense fallback={<ViewFallback />}>
             {activeView === 'overview' && (
               <OverviewView
                 analytics={analytics}
@@ -197,7 +263,7 @@ export default function App() {
               />
             )}
 
-            {activeView === 'timelines' && (
+            {activeView === 'timelines' && deepAnalytics && (
               <TimelinesView
                 games={games}
                 analytics={analytics}
@@ -215,7 +281,7 @@ export default function App() {
               />
             )}
 
-            {activeView === 'insights' && (
+            {activeView === 'insights' && deepAnalytics && (
               <DeepInsightsView
                 analytics={analytics}
                 deep={deepAnalytics}
@@ -228,9 +294,12 @@ export default function App() {
               <NextGameView
                 games={games}
                 prefs={prefs}
+                isOverlayOpen={isOverlayOpen}
                 initialPoolMode={pickerInitialPool}
                 onClearInitialPool={() => setPickerInitialPool(null)}
                 onUpdatePrefs={updatePrefs}
+                onToggleShortlist={toggleShortlist}
+                onToggleExclude={toggleExclude}
                 onSelectGame={setSelectedGame}
               />
             )}
@@ -245,7 +314,7 @@ export default function App() {
                 onSelectGame={setSelectedGame}
               />
             )}
-          </>
+          </Suspense>
         )}
       </main>
 

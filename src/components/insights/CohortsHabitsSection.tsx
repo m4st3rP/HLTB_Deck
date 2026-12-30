@@ -157,7 +157,7 @@ export function CohortsHabitsSection({
                       <td className="py-2.5 px-3 text-right text-indigo-300">{row.addedCount}</td>
                       <td className="py-2.5 px-3 text-right text-[#F1F5F9]">{row.clearedCount}</td>
                       <td className="py-2.5 px-3 text-right text-emerald-400">
-                        {row.completedCount}
+                        {row.clearedCompletedCount}
                       </td>
                       <td className="py-2.5 px-3 text-right text-[#94A3B8]">{row.retiredCount}</td>
                       <td className={`py-2.5 pl-3 text-right font-semibold ${deltaClass}`}>
@@ -288,21 +288,32 @@ export function CohortsHabitsSection({
               {multitasking.peakMonthGames.length === 0 ? (
                 <p className="text-xs text-[#64748B]">No overlapping month detected.</p>
               ) : (
-                <div className="divide-y divide-[#2D364A]/70 max-h-44 overflow-y-auto pr-1">
-                  {multitasking.peakMonthGames.slice(0, 8).map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      onClick={() => onSelectGame(g)}
-                      className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs hover:text-[#F5A623] cursor-pointer"
-                    >
-                      <span className="truncate text-[#F1F5F9]">{g.title}</span>
-                      <span className="font-mono text-[11px] text-[#94A3B8] shrink-0">
-                        {g.platform}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="divide-y divide-[#2D364A]/70 max-h-44 overflow-y-auto pr-1">
+                    {multitasking.peakMonthGames.slice(0, 8).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => onSelectGame(g)}
+                        className="w-full py-1.5 flex items-center justify-between gap-2 text-left text-xs hover:text-[#F5A623] cursor-pointer"
+                      >
+                        <span className="truncate text-[#F1F5F9]">{g.title}</span>
+                        <span className="font-mono text-[11px] text-[#94A3B8] shrink-0">
+                          {g.platform}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {multitasking.peakMonthTotalGames >
+                    Math.min(8, multitasking.peakMonthGames.length) && (
+                    <p className="mt-2 pt-2 border-t border-[#2D364A]/70 text-[11px] font-mono text-[#64748B] tabular-nums">
+                      +
+                      {multitasking.peakMonthTotalGames -
+                        Math.min(8, multitasking.peakMonthGames.length)}{' '}
+                      more overlapping titles in {multitasking.peakMonthLabel}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </div>

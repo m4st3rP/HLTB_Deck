@@ -101,7 +101,7 @@ export function CumulativeGrowthChart({ points }: CumulativeGrowthChartProps) {
             <svg
               viewBox={`0 0 ${width} ${height}`}
               className="w-full min-w-[520px] h-auto block"
-              role="img"
+              role="group"
               aria-label="Cumulative lifetime growth chart"
             >
               <defs>
@@ -167,9 +167,20 @@ export function CumulativeGrowthChart({ points }: CumulativeGrowthChartProps) {
                 return (
                   <g
                     key={c.point.year}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${c.point.year}: ${c.point.cumulativeCompleted} games beaten, ${c.point.cumulativeHours} cumulative hours`}
                     onMouseEnter={() => setHoveredYear(c.point.year)}
                     onMouseLeave={() => setHoveredYear(null)}
-                    className="cursor-pointer"
+                    onFocus={() => setHoveredYear(c.point.year)}
+                    onBlur={() => setHoveredYear(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setHoveredYear(c.point.year);
+                      }
+                    }}
+                    className="cursor-pointer focus:outline-none"
                   >
                     <circle
                       cx={c.x}

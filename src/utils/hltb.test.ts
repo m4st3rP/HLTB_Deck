@@ -18,6 +18,16 @@ import {
   undoTournamentVote,
   voteTournamentMatchup,
 } from './pickerEngine';
+import {
+  clearAllLocalData,
+  CSV_STORAGE_KEY,
+  DEFAULT_PICKER_PREFS,
+  loadPickerPreferences,
+  loadSavedCsv,
+  PREFS_STORAGE_KEY,
+  saveCustomCsv,
+  savePickerPreferences,
+} from './storage';
 
 const HEADER =
   '"Title","Platform","Playing","Backlog","Replay","Custom-1","Paused","Unsure","Completed","Retired","Retired Notes","Start Date","Completion Date","Playthrough","Progress","Main Story","Main Story Notes","Main + Sides","Main + Sides Notes","Completionist","Completionist Notes","Speed Any%","Speed Any% Notes","Speed 100%","Speed 100% Notes","Co-Op","Multi-Player","General Notes","Storefront","Review","Review Notes","Added","Updated"';
@@ -486,4 +496,364 @@ test('computeDeepAnalytics and computeYearCalendarHeatmap compute all 10 deep in
   );
   assert.ok(deep.notesMining.longestNotesGames.length >= 1);
 });
+
+test('CSV parser preserves valid RFC 4180 quotes containing "," alongside CRLF, BOM, and stray-quote fallback', () => {
+  const validWithQuotedComma = [
+    '\uFEFF' + HEADER,
+    makeRow({
+      Title: 'Dialogue Quest',
+      Platform: 'PC',
+      Completed: 'X',
+      GeneralNotes: 'Boss said "Yes","No" in act 2',
+      ReviewScore: '85',
+    }),
+  ].join('\r\n');
+
+  const parsedStrict = parseHltbCsv(validWithQuotedComma);
+  assert.equal(parsedStrict.warnings.length, 0);
+  assert.equal(parsedStrict.games.length, 1);
+  assert.equal(parsedStrict.games[0].generalNotes, 'Boss said "Yes","No" in act 2');
+
+  // Missing required header throws clean validation error
+  assert.throws(
+    () => parseHltbCsv('"Name","System"\n"Game","PC"'),
+    /Missing expected HowLongToBeat columns/
+  );
+});
+
+test('parsePartialDate rejects impossible calendar dates and playtime/ID/review edge cases work deterministically', () => {
+  const feb31 = parsePartialDate('2025-02-31');
+  assert.equal(feb31.year, 2025);
+  assert.equal(feb31.month, 2);
+  assert.equal(feb31.day, null);
+  assert.equal(feb31.precision, 'month');
+
+  const leapOk = parsePartialDate('2024-02-29');
+  assert.equal(leapOk.day, 29);
+  assert.equal(leapOk.precision, 'full');
+
+  const csv = [
+    HEADER,
+    // Replay timer (2h) smaller than Completionist (80h) must preserve 80h effective playtime
+    makeRow({
+      Title: 'Replay RPG',
+      Platform: 'PC',
+      Completed: 'X',
+      Progress: '02:00:00',
+      Completionist: '80:00:00',
+      ReviewScore: '95',
+      Added: '',
+      Updated: '',
+      CompletionDate: '2025-03-10',
+    }),
+    // Speedrun-only entry with Progress "--"
+    makeRow({
+      Title: 'Speed Champ',
+      Platform: 'PC',
+      Completed: 'X',
+      Progress: '--',
+      SpeedAny: '01:15:00',
+      ReviewScore: '105', // Out-of-range score -> null
+      Added: '',
+      Updated: '',
+    }),
+    // Malformed non-numeric review -> null
+    makeRow({
+      Title: 'Text Rating',
+      Platform: 'PC',
+      Completed: 'X',
+      ReviewScore: '90pts',
+    }),
+    // Status precedence checks
+    makeRow({ Title: 'Paused Retired', Paused: 'X', Retired: 'X' }),
+    makeRow({ Title: 'Playing Retired', Playing: 'X', Retired: 'X' }),
+    makeRow({ Title: 'No Flags At All' }),
+  ].join('\n');
+
+  const parsedA = parseHltbCsv(csv);
+  // Reverse row order to verify IDs stay deterministic without rowIndex
+  const lines = csv.split('\n');
+  const parsedB = parseHltbCsv([lines[0], ...lines.slice(1).reverse()].join('\n'));
+
+  const rpgA = parsedA.games.find((g) => g.title === 'Replay RPG')!;
+  const rpgB = parsedB.games.find((g) => g.title === 'Replay RPG')!;
+  assert.equal(rpgA.effectivePlaytimeSeconds, 80 * 3600);
+  assert.equal(rpgA.id, rpgB.id, 'Game ID should remain stable when CSV row order changes');
+
+  const speed = parsedA.games.find((g) => g.title === 'Speed Champ')!;
+  assert.equal(speed.effectivePlaytimeSeconds, 75 * 60);
+  assert.equal(speed.reviewScore, null);
+
+  const textRate = parsedA.games.find((g) => g.title === 'Text Rating')!;
+  assert.equal(textRate.reviewScore, null);
+
+  assert.equal(parsedA.games.find((g) => g.title === 'Paused Retired')?.primaryStatus, 'Retired');
+  assert.equal(parsedA.games.find((g) => g.title === 'Playing Retired')?.primaryStatus, 'Playing');
+  assert.equal(parsedA.games.find((g) => g.title === 'No Flags At All')?.primaryStatus, 'Unsure');
+});
+
+test('analytics reconciles burn rate, excludes null backlog ages, computes true even median, and avoids premature slicing', () => {
+  const rows = [
+    HEADER,
+    // Completion-only year 2018 (added in 2020, completed date 2018)
+    makeRow({
+      Title: 'Retro Clear',
+      Completed: 'X',
+      CompletionDate: '2018-06-15',
+      Added: '2020-01-01 00:00:00',
+      Updated: '2020-01-01 00:00:00',
+      Progress: '10:00:00',
+      ReviewScore: '90',
+    }),
+    // 10 Short Gems + 4 tied GOTYs in 2025 to verify zero premature truncation
+    ...Array.from({ length: 10 }, (_, idx) =>
+      makeRow({
+        Title: `Short Gem ${idx + 1}`,
+        Completed: 'X',
+        CompletionDate: `2025-01-${String(idx + 10).padStart(2, '0')}`,
+        Progress: '05:00:00',
+        MainStory: '05:00:00',
+        ReviewScore: idx < 4 ? '100' : '85',
+        Added: '2025-01-01 00:00:00',
+        Updated: '2025-02-01 00:00:00',
+      })
+    ),
+    // 4 Backlog entries with known ages (10, 20, 40, 100 days before 2025-06-01 -> even median = 30) + 1 with blank Added
+    makeRow({ Title: 'Wait 10d', Backlog: 'X', Added: '2025-05-22 00:00:00', Updated: '2025-06-01 00:00:00' }),
+    makeRow({ Title: 'Wait 20d', Backlog: 'X', Added: '2025-05-12 00:00:00', Updated: '2025-06-01 00:00:00' }),
+    makeRow({ Title: 'Wait 40d', Backlog: 'X', Added: '2025-04-22 00:00:00', Updated: '2025-06-01 00:00:00' }),
+    makeRow({ Title: 'Wait 100d', Backlog: 'X', Added: '2025-02-21 00:00:00', Updated: '2025-06-01 00:00:00' }),
+    makeRow({ Title: 'Wait Unknown', Backlog: 'X', Added: '', Updated: '2025-06-01 00:00:00' }),
+  ];
+
+  const { games } = parseHltbCsv(rows.join('\n'));
+  const stats = computeAnalytics(games);
+  const deep = computeDeepAnalytics(games);
+
+  // Burn rate includes completion-only year 2018 & clearedCompletedCount + retiredCount === clearedCount
+  const burn2018 = stats.burnRateTimeline.find((y) => y.year === 2018);
+  assert.ok(burn2018, 'Expected completion-only year 2018 in burnRateTimeline');
+  assert.equal(burn2018.clearedCompletedCount, 1);
+  for (const row of stats.burnRateTimeline) {
+    assert.equal(row.clearedCompletedCount + row.retiredCount, row.clearedCount);
+  }
+
+  // Unsliced shortGems (10 Short Gems + Retro Clear at 10h/90 = 11) and tied GOTYs (4)
+  assert.equal(stats.shortGems.length, 11);
+  const hl2025 = deep.yearlyHighlights.find((y) => y.year === 2025);
+  assert.ok(hl2025);
+  assert.equal(hl2025.gotyGames.length, 4);
+
+  // Null backlog age excluded from < 6 mo bucket, tracked separately, and true even-length median = average of middle two
+  assert.equal(stats.unknownBacklogAgeCount, 1);
+  const bucketTotal = stats.backlogAgeBuckets.reduce((s, b) => s + b.count, 0);
+  assert.equal(bucketTotal, 4);
+  const knownAges = games
+    .filter((g) => g.primaryStatus === 'Backlog' && g.backlogAgeDays !== null)
+    .map((g) => g.backlogAgeDays!)
+    .sort((a, b) => a - b);
+  assert.equal(knownAges.length, 4);
+  const expectedEvenMedian = Math.round((knownAges[1] + knownAges[2]) / 2);
+  assert.notEqual(expectedEvenMedian, knownAges[2], 'Test fixture must distinguish even median from upper-middle index');
+  assert.equal(stats.medianBacklogAgeDays, expectedEvenMedian);
+});
+
+test('sweep-line concurrency distinguishes sequential weekend runs from true simultaneous juggling and Solo vs Social handles missing Progress', () => {
+  const rows = [
+    HEADER,
+    // 1 long RPG spanning Jan 1 .. Jun 30
+    makeRow({
+      Title: 'Long Campaign',
+      Completed: 'X',
+      StartDate: '2025-01-01',
+      CompletionDate: '2025-06-30',
+      Progress: '--',
+      MainStory: '60:00:00',
+      CoOp: '10:00:00',
+      Added: '2025-01-01 00:00:00',
+      Updated: '2025-06-30 00:00:00',
+    }),
+    // 4 short non-overlapping weekend games inside Jan..Jun -> max simultaneous at any moment is 2 (Long Campaign + 1 weekend game), NOT 5!
+    makeRow({
+      Title: 'Weekend 1',
+      Completed: 'X',
+      StartDate: '2025-02-01',
+      CompletionDate: '2025-02-02',
+      Progress: '04:00:00',
+      Added: '2025-02-01 00:00:00',
+      Updated: '2025-02-02 00:00:00',
+    }),
+    makeRow({
+      Title: 'Weekend 2',
+      Completed: 'X',
+      StartDate: '2025-03-01',
+      CompletionDate: '2025-03-02',
+      Progress: '04:00:00',
+      Added: '2025-03-01 00:00:00',
+      Updated: '2025-03-02 00:00:00',
+    }),
+    makeRow({
+      Title: 'Weekend 3',
+      Completed: 'X',
+      StartDate: '2025-04-01',
+      CompletionDate: '2025-04-02',
+      Progress: '04:00:00',
+      Added: '2025-04-01 00:00:00',
+      Updated: '2025-04-02 00:00:00',
+    }),
+    makeRow({
+      Title: 'Weekend 4',
+      Completed: 'X',
+      StartDate: '2025-05-01',
+      CompletionDate: '2025-05-02',
+      Progress: '04:00:00',
+      Added: '2025-05-01 00:00:00',
+      Updated: '2025-05-02 00:00:00',
+    }),
+  ];
+
+  const { games } = parseHltbCsv(rows.join('\n'));
+  const deep = computeDeepAnalytics(games);
+
+  // Peak simultaneous games on any single day must be 2, not 5
+  assert.equal(deep.multitasking.peakConcurrent, 2);
+  const heavy = deep.multitasking.buckets.find((b) => b.id === 'heavy');
+  assert.equal(heavy?.gameCount, 0);
+
+  // Solo vs Social when Long Campaign has Progress "--", MainStory 60h, CoOp 10h -> soloHours includes full 60h + 16h weekend = 76h
+  assert.equal(deep.socialSpeedrun.soloSeconds, 76 * 3600);
+  assert.equal(deep.socialSpeedrun.socialSeconds, 10 * 3600);
+});
+
+test('tournament resolves all byes strictly in Round 0 for non-power-of-two brackets and supports undo from Champion state', () => {
+  const { games } = parseHltbCsv(SAMPLE_CSV);
+  const candidates = filterPickerCandidates(games, {
+    poolMode: 'both',
+    platform: 'ALL',
+    progressFilter: 'any',
+    searchQuery: '',
+    excludedIds: [],
+  });
+
+  // < 2 candidates throws
+  assert.throws(() => createTournament(candidates.slice(0, 1), 'all'), /At least 2/i);
+
+  for (const size of [5, 7, 11]) {
+    let seed = 100 + size;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    let state = createTournament(candidates, size, rng);
+    assert.ok(typeof state.id === 'string' && state.id.length > 0);
+
+    let votes = 0;
+    while (state.status === 'active' && votes < 40) {
+      state = voteTournamentMatchup(state, 'left');
+      votes += 1;
+    }
+
+    assert.equal(state.status, 'champion');
+    assert.equal(votes, size - 1);
+
+    // Verify ZERO byes exist in any round after Round 0
+    for (let r = 1; r < state.rounds.length; r += 1) {
+      for (const m of state.rounds[r]) {
+        assert.notEqual(
+          m.right,
+          null,
+          `Unexpected bye in round ${r} for bracket size ${size}`
+        );
+      }
+    }
+
+    // Undo from Champion state returns to Final matchup and allows picking the other finalist
+    const firstChampionId = state.champion!.id;
+    const undone = undoTournamentVote(state);
+    assert.equal(undone.status, 'active');
+    assert.equal(undone.champion, null);
+    assert.equal(undone.history.length, size - 2);
+
+    const revoted = voteTournamentMatchup(undone, 'right');
+    assert.equal(revoted.status, 'champion');
+    assert.notEqual(revoted.champion!.id, firstChampionId);
+  }
+});
+
+test('storage helpers recover from corrupted JSON, report QuotaExceededError, and wipe both keys on clearAllLocalData', () => {
+  const store = new Map<string, string>();
+  let throwOnSet = false;
+  const mockStorage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      if (throwOnSet) {
+        throw new Error('QuotaExceededError');
+      }
+      store.set(key, value);
+    },
+  } as Storage;
+
+  const original = (globalThis as unknown as { localStorage?: Storage }).localStorage;
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mockStorage,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    // Corrupted JSON recovers cleanly
+    store.set(CSV_STORAGE_KEY, '{broken json');
+    store.set(PREFS_STORAGE_KEY, 'not valid json');
+    assert.equal(loadSavedCsv(), null);
+    assert.deepEqual(loadPickerPreferences(), DEFAULT_PICKER_PREFS);
+
+    // Normal save + load
+    const okResult = saveCustomCsv('a,b\n1,2', 'test.csv', 1);
+    assert.equal(okResult.persisted, true);
+    assert.equal(loadSavedCsv()?.meta.fileName, 'test.csv');
+
+    savePickerPreferences({
+      ...DEFAULT_PICKER_PREFS,
+      shortlistedIds: ['game-1'],
+    });
+    assert.deepEqual(loadPickerPreferences().shortlistedIds, ['game-1']);
+
+    // clearAllLocalData wipes BOTH keys
+    clearAllLocalData();
+    assert.equal(store.has(CSV_STORAGE_KEY), false);
+    assert.equal(store.has(PREFS_STORAGE_KEY), false);
+
+    // QuotaExceededError reports persisted: false gracefully
+    throwOnSet = true;
+    const quotaResult = saveCustomCsv('a,b\n1,2', 'huge.csv', 1);
+    assert.equal(quotaResult.persisted, false);
+    assert.equal(quotaResult.meta.fileName, 'huge.csv');
+  } finally {
+    if (original === undefined) {
+      delete (globalThis as unknown as { localStorage?: Storage }).localStorage;
+    } else {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: original,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+});
+
 

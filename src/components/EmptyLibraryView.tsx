@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { HardDrive, Lock, Swords, Upload } from 'lucide-react';
 import { ParseResult } from '../types/hltb';
-import { parseHltbCsv } from '../utils/csvParser';
+import { readAndParseCsvFile } from '../utils/csvParser';
 
 interface EmptyLibraryViewProps {
   onCommitCsv: (rawText: string, fileName: string, parsed: ParseResult) => void;
@@ -14,23 +14,9 @@ export function EmptyLibraryView({ onCommitCsv }: EmptyLibraryViewProps) {
 
   const handleFile = async (file: File) => {
     setError(null);
-    if (
-      !file.name.toLowerCase().endsWith('.csv') &&
-      !file.type.includes('csv') &&
-      !file.type.includes('text')
-    ) {
-      setError('Please select a valid .csv export file from HowLongToBeat.');
-      return;
-    }
-
     try {
-      const text = await file.text();
-      const parsed = parseHltbCsv(text);
-      if (parsed.games.length === 0) {
-        setError('No game rows were found in this CSV file.');
-        return;
-      }
-      onCommitCsv(text, file.name, parsed);
+      const result = await readAndParseCsvFile(file);
+      onCommitCsv(result.rawText, result.fileName, result.parsed);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to parse CSV file.');
     }

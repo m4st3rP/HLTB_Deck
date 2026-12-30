@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Trash2, Upload, X } from 'lucide-react';
 import { ParseResult, SavedCsvMeta } from '../types/hltb';
-import { parseHltbCsv } from '../utils/csvParser';
+import { readAndParseCsvFile } from '../utils/csvParser';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface ImportCsvModalProps {
   isOpen: boolean;
@@ -26,39 +27,26 @@ export function ImportCsvModal({
     parsed: ParseResult;
   } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogA11y(isOpen, dialogRef, onClose);
 
   useEffect(() => {
     if (!isOpen) {
       setError(null);
       setPending(null);
       setDragActive(false);
-      return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const processFile = async (file: File) => {
     setError(null);
     setPending(null);
-    if (!file.name.toLowerCase().endsWith('.csv') && !file.type.includes('csv') && !file.type.includes('text')) {
-      setError('Please select a valid .csv export file from HowLongToBeat.');
-      return;
-    }
-
     try {
-      const text = await file.text();
-      const parsed = parseHltbCsv(text);
-      if (parsed.games.length === 0) {
-        setError('No game rows were found in this CSV file.');
-        return;
-      }
-      setPending({ rawText: text, fileName: file.name, parsed });
+      const result = await readAndParseCsvFile(file);
+      setPending(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to parse CSV file.');
     }
@@ -80,7 +68,11 @@ export function ImportCsvModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg bg-[#1A1F2B] border border-[#3E4B66] overflow-hidden">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-lg bg-[#1A1F2B] border border-[#3E4B66] overflow-hidden focus:outline-none"
+      >
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#2D364A] flex items-center justify-between gap-4 bg-[#141822]">
           <h2 id="import-modal-title" className="text-lg font-bold text-[#F1F5F9]">
@@ -203,7 +195,7 @@ export function ImportCsvModal({
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A3B8] hover:text-rose-400 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear Saved Data</span>
+              <span>Clear CSV &amp; Local Data</span>
             </button>
           ) : (
             <span className="text-xs text-[#64748B]">Export via HLTB Account → Export</span>

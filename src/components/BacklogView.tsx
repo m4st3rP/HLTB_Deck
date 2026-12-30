@@ -40,22 +40,8 @@ export function BacklogView({
     ...analytics.retirementDropBuckets.map((b) => b.count)
   );
 
-  const validBacklogAges = analytics.oldestBacklogGames
-    .map((g) => g.backlogAgeDays)
-    .filter((d): d is number => d !== null)
-    .sort((a, b) => a - b);
-
-  const avgBacklogAgeDays =
-    validBacklogAges.length > 0
-      ? Math.round(
-          validBacklogAges.reduce((sum, d) => sum + d, 0) / validBacklogAges.length
-        )
-      : 0;
-
-  const medianBacklogAgeDays =
-    validBacklogAges.length > 0
-      ? validBacklogAges[Math.floor(validBacklogAges.length / 2)]
-      : 0;
+  const avgBacklogAgeDays = analytics.averageBacklogAgeDays;
+  const medianBacklogAgeDays = analytics.medianBacklogAgeDays;
 
   return (
     <div className="space-y-8">
@@ -138,11 +124,20 @@ export function BacklogView({
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-[#2D364A] flex items-center justify-between text-xs text-[#94A3B8]">
-            <span>Average backlog age</span>
-            <span className="font-mono font-semibold text-[#F1F5F9] tabular-nums">
-              {formatDaysAgo(avgBacklogAgeDays)}
-            </span>
+          <div className="mt-6 pt-4 border-t border-[#2D364A] space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+              <span>Average backlog age</span>
+              <span className="font-mono font-semibold text-[#F1F5F9] tabular-nums">
+                {formatDaysAgo(avgBacklogAgeDays)}
+              </span>
+            </div>
+            {analytics.unknownBacklogAgeCount > 0 && (
+              <div className="text-[11px] text-[#64748B] font-mono tabular-nums">
+                {analytics.unknownBacklogAgeCount} backlog{' '}
+                {analytics.unknownBacklogAgeCount === 1 ? 'entry has' : 'entries have'} no Added
+                timestamp and are excluded from age buckets.
+              </div>
+            )}
           </div>
         </section>
 

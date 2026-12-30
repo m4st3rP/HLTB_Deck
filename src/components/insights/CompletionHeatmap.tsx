@@ -100,7 +100,7 @@ export function CompletionHeatmap({
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
             className="w-full min-w-[640px] h-auto block"
-            role="img"
+            role="group"
             aria-label={`${year} daily completion calendar heatmap`}
           >
             {monthMarkers.map((m) => (
@@ -158,9 +158,25 @@ export function CompletionHeatmap({
                   fill={fill}
                   stroke={isSelected ? '#F1F5F9' : 'none'}
                   strokeWidth={isSelected ? 1.4 : 0}
-                  className={day.count > 0 ? 'cursor-pointer' : ''}
+                  tabIndex={day.count > 0 ? 0 : undefined}
+                  role={day.count > 0 ? 'button' : undefined}
+                  aria-label={
+                    day.count > 0
+                      ? `${day.dateStr}: ${day.count} completed (${day.games.map((g) => g.title).join(', ')})`
+                      : undefined
+                  }
+                  className={day.count > 0 ? 'cursor-pointer focus:outline-none' : ''}
                   onClick={() => {
                     if (day.count > 0) setSelectedDay(day);
+                  }}
+                  onFocus={() => {
+                    if (day.count > 0) setSelectedDay(day);
+                  }}
+                  onKeyDown={(e) => {
+                    if (day.count > 0 && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      setSelectedDay(day);
+                    }
                   }}
                 >
                   <title>

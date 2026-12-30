@@ -103,6 +103,7 @@ export interface RatingBucket {
 export interface YearlyTimelineItem {
   year: number;
   completedCount: number;
+  clearedCompletedCount: number;
   completedSeconds: number;
   addedCount: number;
   retiredCount: number;
@@ -239,6 +240,8 @@ export interface LibraryAnalytics {
   totalEntries: number;
   uniqueTitles: number;
   completedCount: number;
+  completedPrimaryCount: number;
+  activeAlsoCompletedCount: number;
   retiredCount: number;
   playingCount: number;
   pausedCount: number;
@@ -272,6 +275,9 @@ export interface LibraryAnalytics {
   completionLengthBuckets: DurationBucket[];
   playstyleBreakdown: PlaystyleBucket[];
   backlogAgeBuckets: AgeBucket[];
+  unknownBacklogAgeCount: number;
+  averageBacklogAgeDays: number | null;
+  medianBacklogAgeDays: number | null;
   oldestBacklogGames: GameEntry[];
   shelfToStartBuckets: ShelfToStartBucket[];
   pausedGames: GameEntry[];
@@ -321,6 +327,7 @@ export interface TournamentVoteRecord {
 }
 
 export interface TournamentState {
+  id: string;
   status: 'active' | 'champion';
   bracketSize: number;
   entrants: GameEntry[];
@@ -336,7 +343,6 @@ export interface TournamentState {
 export interface SavedCsvMeta {
   fileName: string;
   uploadedAt: string;
-  isCustom: boolean;
   rowCount: number;
 }
 
@@ -470,6 +476,7 @@ export interface MultitaskingSummary {
   peakConcurrent: number;
   peakMonthLabel: string | null;
   peakMonthGames: GameEntry[];
+  peakMonthTotalGames: number;
   buckets: ConcurrencyBucket[];
 }
 

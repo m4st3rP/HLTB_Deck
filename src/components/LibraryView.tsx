@@ -52,10 +52,12 @@ export function LibraryView({
 
   useEffect(() => {
     if (!initialFilter) return;
-    if (initialFilter.status) setStatusFilter(initialFilter.status);
-    if (initialFilter.platform) setPlatformFilter(initialFilter.platform);
-    if (initialFilter.year) setYearFilter(String(initialFilter.year));
-    if (initialFilter.search !== undefined) setSearch(initialFilter.search);
+    setStatusFilter(initialFilter.status ?? 'ALL');
+    setPlatformFilter(initialFilter.platform ?? 'ALL');
+    setYearFilter(initialFilter.year ? String(initialFilter.year) : 'ALL');
+    setSearch(initialFilter.search ?? '');
+    setRatingFilter('all');
+    setNotesOnly(false);
     setPage(1);
     onClearInitialFilter();
   }, [initialFilter, onClearInitialFilter]);
@@ -112,7 +114,7 @@ export function LibraryView({
       if (notesOnly && !g.hasAnyNotes) return false;
 
       if (q) {
-        const haystack = `${g.title} ${g.platform} ${g.generalNotes} ${g.reviewNotes} ${g.retiredNotes} ${g.mainStoryNotes} ${g.mainPlusSidesNotes}`.toLowerCase();
+        const haystack = `${g.title} ${g.platform} ${g.storefront} ${g.generalNotes} ${g.reviewNotes} ${g.retiredNotes} ${g.mainStoryNotes} ${g.mainPlusSidesNotes} ${g.completionistNotes} ${g.speedAnyNotes} ${g.speed100Notes}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
 

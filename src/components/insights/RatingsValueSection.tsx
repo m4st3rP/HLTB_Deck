@@ -33,7 +33,6 @@ export function RatingsValueSection({
       {/* 1. Playtime vs Review Score Scatter Plot */}
       <ScatterPlotChart
         points={deep.scatterPoints}
-        quadrantCounts={deep.quadrantCounts}
         onSelectGame={onSelectGame}
       />
 
@@ -186,7 +185,9 @@ export function RatingsValueSection({
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 id="spotlight-heading" className="text-lg font-bold text-[#F1F5F9]">
-                {spotlightTab === 'gems' ? 'Short Gems (<= 12h, 80+)' : 'Long Slogs (10h+, <= 50)'}
+                {spotlightTab === 'gems'
+                  ? 'Elite Short Gems (≤ 12h, 80+)'
+                  : 'Steepest Long Slogs (10h+, ≤ 50)'}
               </h2>
               <p className="text-xs text-[#94A3B8] mt-0.5">
                 {spotlightTab === 'gems'

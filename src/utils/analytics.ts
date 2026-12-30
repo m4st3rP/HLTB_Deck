@@ -9,7 +9,6 @@ import {
   MonthlyActivityItem,
   MonthlyStreakSummary,
   MultiEntryTitleItem,
-  PartialDate,
   PlatformEraYear,
   PlatformSummaryItem,
   PlaystyleBucket,
@@ -22,6 +21,15 @@ import {
   StorefrontSummaryItem,
   YearlyTimelineItem,
 } from '../types/hltb';
+import {
+  MONTH_LABELS,
+  MS_PER_DAY,
+  averageScoreOf,
+  classifyPlaystyle,
+  fullPartialDateToMs,
+  inScoreBucket,
+  medianOf,
+} from './metricsHelpers';
 
 const PRIMARY_STATUS_ORDER: PrimaryStatus[] = [
   'Completed',
@@ -32,51 +40,12 @@ const PRIMARY_STATUS_ORDER: PrimaryStatus[] = [
   'Unsure',
 ];
 
-const MONTH_LABELS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-const MS_PER_DAY = 86_400_000;
-
-function fullPartialDateToMs(date: PartialDate): number | null {
-  if (date.precision !== 'full' || !date.year || !date.month || !date.day) {
-    return null;
-  }
-  return Date.UTC(date.year, date.month - 1, date.day);
-}
-
-function medianOf(sortedNumbers: number[]): number | null {
-  if (sortedNumbers.length === 0) return null;
-  const mid = Math.floor(sortedNumbers.length / 2);
-  if (sortedNumbers.length % 2 === 1) {
-    return sortedNumbers[mid];
-  }
-  return (sortedNumbers[mid - 1] + sortedNumbers[mid]) / 2;
-}
-
-function averageScoreOf(list: GameEntry[]): number | null {
-  const rated = list.filter((g) => g.reviewScore !== null);
-  if (rated.length === 0) return null;
-  const total = rated.reduce((sum, g) => sum + (g.reviewScore ?? 0), 0);
-  return Math.round((total / rated.length) * 10) / 10;
-}
-
 export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
   const totalEntries = games.length;
   const uniqueTitles = new Set(games.map((g) => g.title.toLowerCase())).size;
 
   const completedGames = games.filter((g) => g.flags.completed);
+  const completedPrimaryCount = games.filter((g) => g.primaryStatus === 'Completed').length;
   const retiredGames = games.filter((g) => g.primaryStatus === 'Retired');
   const playingGames = games.filter((g) => g.primaryStatus === 'Playing');
   const pausedGames = games
@@ -86,6 +55,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
   const unsureGames = games.filter((g) => g.primaryStatus === 'Unsure');
 
   const completedCount = completedGames.length;
+  const activeAlsoCompletedCount = Math.max(0, completedCount - completedPrimaryCount);
   const retiredCount = retiredGames.length;
   const decidedDenominator = completedCount + retiredCount;
   const completionRatePercent =
@@ -159,12 +129,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
   const ratingHistogram: RatingBucket[] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((score) => ({
     score,
     label: `${score}`,
-    count: ratedGames.filter((g) => {
-      const s = g.reviewScore ?? 0;
-      if (score === 10) return s >= 1 && s <= 15;
-      if (score === 100) return s >= 96 && s <= 100;
-      return s >= score - 4 && s <= score + 5;
-    }).length,
+    count: ratedGames.filter((g) => inScoreBucket(g.reviewScore ?? 0, score)).length,
   }));
 
   const topRatedGames = [...ratedGames]
@@ -176,7 +141,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
       return b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds;
     });
 
-  // Length vs. Rating sweet spot + Short Gems & Long Slogs
+  // Length vs. Rating sweet spot + Short Gems & Long Slogs (unsliced so UI counts reflect full library)
   const lengthRatingDefs: Array<{ id: string; label: string; minH: number; maxH: number }> = [
     { id: 'under5', label: '< 5h', minH: 0, maxH: 5 },
     { id: '5-15', label: '5–15h', minH: 5, maxH: 15 },
@@ -214,8 +179,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
         return (b.reviewScore ?? 0) - (a.reviewScore ?? 0);
       }
       return a.effectivePlaytimeSeconds - b.effectivePlaytimeSeconds;
-    })
-    .slice(0, 8);
+    });
 
   const longSlogs = [...ratedGames]
     .filter(
@@ -228,8 +192,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
         return (a.reviewScore ?? 100) - (b.reviewScore ?? 100);
       }
       return b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds;
-    })
-    .slice(0, 8);
+    });
 
   // Playtime concentration (Pareto / Top-Heavy Index) + Marathon Leaderboard
   const sortedByPlaytime = [...timedGames].sort(
@@ -395,11 +358,12 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     };
     const addedCount = addedByYear.get(year) ?? 0;
     const retiredCount = retiredByYear.get(year) ?? 0;
-    const clearedComp = clearedCompletedByYear.get(year) ?? entry.count;
-    const clearedCount = clearedComp + retiredCount;
+    const clearedCompletedCount = clearedCompletedByYear.get(year) ?? entry.count;
+    const clearedCount = clearedCompletedCount + retiredCount;
     return {
       year,
       completedCount: entry.count,
+      clearedCompletedCount,
       completedSeconds: entry.seconds,
       addedCount,
       retiredCount,
@@ -422,8 +386,14 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     return buildYearItem(year, runningTotal);
   });
 
+  // Include any year with added, retired, OR completed activity so completion-only burn years appear
   const sortedBurnYears = Array.from(burnYearSet)
-    .filter((y) => (addedByYear.get(y) ?? 0) > 0 || (retiredByYear.get(y) ?? 0) > 0)
+    .filter(
+      (y) =>
+        (addedByYear.get(y) ?? 0) > 0 ||
+        (retiredByYear.get(y) ?? 0) > 0 ||
+        (clearedCompletedByYear.get(y) ?? 0) > 0
+    )
     .sort((a, b) => a - b);
   let burnCumulative = 0;
   const burnRateTimeline: YearlyTimelineItem[] = sortedBurnYears.map((year) => {
@@ -677,36 +647,21 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     };
   });
 
-  // Playstyle breakdown for completed games
+  // Playstyle breakdown for completed games (shared classifier with deepAnalytics)
   const playstyleMap = new Map<string, { count: number; totalSeconds: number }>();
-  const addPlaystyle = (label: string, seconds: number) => {
+  for (const g of completedGames) {
+    const { label, seconds } = classifyPlaystyle(g);
     const cur = playstyleMap.get(label) ?? { count: 0, totalSeconds: 0 };
     cur.count += 1;
     cur.totalSeconds += seconds;
     playstyleMap.set(label, cur);
-  };
-
-  for (const g of completedGames) {
-    if (g.completionistSeconds > 0) {
-      addPlaystyle('Completionist', g.completionistSeconds);
-    } else if (g.mainPlusSidesSeconds > 0) {
-      addPlaystyle('Main + Sides', g.mainPlusSidesSeconds);
-    } else if (g.mainStorySeconds > 0) {
-      addPlaystyle('Main Story', g.mainStorySeconds);
-    } else if (g.multiPlayerSeconds > 0 || g.coOpSeconds > 0) {
-      addPlaystyle('Multi-Player / Co-Op', g.multiPlayerSeconds + g.coOpSeconds);
-    } else if (g.effectivePlaytimeSeconds > 0) {
-      addPlaystyle('General Progress', g.effectivePlaytimeSeconds);
-    } else {
-      addPlaystyle('Unlogged Time', 0);
-    }
   }
 
   const playstyleBreakdown: PlaystyleBucket[] = Array.from(playstyleMap.entries())
     .map(([label, val]) => ({ label, ...val }))
     .sort((a, b) => b.count - a.count);
 
-  // Backlog age buckets (pure backlog games)
+  // Backlog age buckets (pure backlog games with known Added timestamps only)
   const cleanAgeDefs: Array<{ id: string; label: string; minD: number; maxD: number }> = [
     { id: 'fresh', label: '< 6 mo', minD: 0, maxD: 183 },
     { id: 'half-year', label: '6–12 mo', minD: 183, maxD: 365 },
@@ -715,9 +670,12 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     { id: 'veteran', label: '4+ yrs', minD: 1461, maxD: Number.POSITIVE_INFINITY },
   ];
 
+  const datedBacklogGames = pureBacklogGames.filter((g) => g.backlogAgeDays !== null);
+  const unknownBacklogAgeCount = pureBacklogGames.length - datedBacklogGames.length;
+
   const backlogAgeBuckets: AgeBucket[] = cleanAgeDefs.map((def) => {
-    const matches = pureBacklogGames.filter((g) => {
-      const d = g.backlogAgeDays ?? 0;
+    const matches = datedBacklogGames.filter((g) => {
+      const d = g.backlogAgeDays!;
       return d >= def.minD && d < def.maxD;
     });
     return {
@@ -727,6 +685,21 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
       games: matches,
     };
   });
+
+  const sortedBacklogAgesAsc = datedBacklogGames
+    .map((g) => g.backlogAgeDays!)
+    .sort((a, b) => a - b);
+
+  const averageBacklogAgeDays =
+    sortedBacklogAgesAsc.length > 0
+      ? Math.round(
+          sortedBacklogAgesAsc.reduce((sum, d) => sum + d, 0) / sortedBacklogAgesAsc.length
+        )
+      : null;
+
+  const rawMedianBacklogAge = medianOf(sortedBacklogAgesAsc);
+  const medianBacklogAgeDays =
+    rawMedianBacklogAge !== null ? Math.round(rawMedianBacklogAge) : null;
 
   const oldestBacklogGames = [...pureBacklogGames].sort(
     (a, b) => (b.backlogAgeDays ?? -1) - (a.backlogAgeDays ?? -1)
@@ -762,6 +735,8 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     totalEntries,
     uniqueTitles,
     completedCount,
+    completedPrimaryCount,
+    activeAlsoCompletedCount,
     retiredCount,
     playingCount: playingGames.length,
     pausedCount: pausedGames.length,
@@ -782,7 +757,7 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     playtimeConcentration,
     multiEntryTitles,
     storefrontBreakdown,
-    currentlyPlaying: playingGames.sort(
+    currentlyPlaying: [...playingGames].sort(
       (a, b) => b.effectivePlaytimeSeconds - a.effectivePlaytimeSeconds
     ),
     yearlyTimeline,
@@ -797,6 +772,9 @@ export function computeAnalytics(games: GameEntry[]): LibraryAnalytics {
     completionLengthBuckets,
     playstyleBreakdown,
     backlogAgeBuckets,
+    unknownBacklogAgeCount,
+    averageBacklogAgeDays,
+    medianBacklogAgeDays,
     oldestBacklogGames,
     shelfToStartBuckets,
     pausedGames,

@@ -1,7 +1,7 @@
-import { PickerPreferences, SavedCsvMeta } from '../types/hltb';
+import { PickerPreferences, SavedCsvMeta, TournamentHistoryEntry } from '../types/hltb';
 
-const CSV_STORAGE_KEY = 'hltb_deck_csv_v1';
-const PREFS_STORAGE_KEY = 'hltb_deck_prefs_v1';
+export const CSV_STORAGE_KEY = 'hltb_deck_csv_v1';
+export const PREFS_STORAGE_KEY = 'hltb_deck_prefs_v1';
 
 export const DEFAULT_PICKER_PREFS: PickerPreferences = {
   shortlistedIds: [],
@@ -21,13 +21,18 @@ export interface StoredCsvPayload {
   meta: SavedCsvMeta;
 }
 
-export function loadSavedCsv(): StoredCsvPayload | null {
+export interface SaveCsvResult {
+  meta: SavedCsvMeta;
+  persisted: boolean;
+}
+
+function getStorage(): Storage | null {
   try {
-    const raw = window.localStorage.getItem(CSV_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredCsvPayload;
-    if (typeof parsed?.rawText === 'string' && parsed.rawText.length > 0 && parsed.meta) {
-      return parsed;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      return (globalThis as unknown as { localStorage?: Storage }).localStorage ?? null;
     }
     return null;
   } catch {
@@ -35,45 +40,112 @@ export function loadSavedCsv(): StoredCsvPayload | null {
   }
 }
 
-export function saveCustomCsv(rawText: string, fileName: string, rowCount: number): SavedCsvMeta {
+export function loadSavedCsv(): StoredCsvPayload | null {
+  try {
+    const storage = getStorage();
+    if (!storage) return null;
+    const raw = storage.getItem(CSV_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredCsvPayload>;
+    if (
+      typeof parsed?.rawText === 'string' &&
+      parsed.rawText.length > 0 &&
+      parsed.meta &&
+      typeof parsed.meta.fileName === 'string' &&
+      typeof parsed.meta.uploadedAt === 'string'
+    ) {
+      return {
+        rawText: parsed.rawText,
+        meta: {
+          fileName: parsed.meta.fileName,
+          uploadedAt: parsed.meta.uploadedAt,
+          rowCount: typeof parsed.meta.rowCount === 'number' ? parsed.meta.rowCount : 0,
+        },
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomCsv(
+  rawText: string,
+  fileName: string,
+  rowCount: number
+): SaveCsvResult {
   const meta: SavedCsvMeta = {
     fileName,
     uploadedAt: new Date().toISOString(),
-    isCustom: true,
     rowCount,
   };
   try {
+    const storage = getStorage();
+    if (!storage) return { meta, persisted: false };
     const payload: StoredCsvPayload = { rawText, meta };
-    window.localStorage.setItem(CSV_STORAGE_KEY, JSON.stringify(payload));
+    storage.setItem(CSV_STORAGE_KEY, JSON.stringify(payload));
+    return { meta, persisted: true };
   } catch {
-    // Ignore storage quota issues gracefully
+    return { meta, persisted: false };
   }
-  return meta;
 }
 
 export function clearSavedCsv(): void {
   try {
-    window.localStorage.removeItem(CSV_STORAGE_KEY);
+    getStorage()?.removeItem(CSV_STORAGE_KEY);
   } catch {
-    // Ignore
+    // Ignore storage removal issues gracefully
   }
+}
+
+export function clearPickerPreferences(): void {
+  try {
+    getStorage()?.removeItem(PREFS_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal issues gracefully
+  }
+}
+
+export function clearAllLocalData(): void {
+  clearSavedCsv();
+  clearPickerPreferences();
+}
+
+function isValidHistoryEntry(entry: unknown): entry is TournamentHistoryEntry {
+  if (!entry || typeof entry !== 'object') return false;
+  const e = entry as Record<string, unknown>;
+  return (
+    typeof e.id === 'string' &&
+    typeof e.date === 'string' &&
+    typeof e.winnerId === 'string' &&
+    typeof e.winnerTitle === 'string' &&
+    (typeof e.runnerUpTitle === 'string' || e.runnerUpTitle === null) &&
+    (e.poolMode === 'both' || e.poolMode === 'backlog' || e.poolMode === 'paused') &&
+    typeof e.entrantCount === 'number'
+  );
 }
 
 export function loadPickerPreferences(): PickerPreferences {
   try {
-    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    const storage = getStorage();
+    if (!storage) return DEFAULT_PICKER_PREFS;
+    const raw = storage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PICKER_PREFS;
     const parsed = JSON.parse(raw) as Partial<PickerPreferences>;
     return {
-      shortlistedIds: Array.isArray(parsed.shortlistedIds) ? parsed.shortlistedIds : [],
-      excludedIds: Array.isArray(parsed.excludedIds) ? parsed.excludedIds : [],
+      shortlistedIds: Array.isArray(parsed.shortlistedIds)
+        ? parsed.shortlistedIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      excludedIds: Array.isArray(parsed.excludedIds)
+        ? parsed.excludedIds.filter((id): id is string => typeof id === 'string')
+        : [],
       poolMode:
         parsed.poolMode === 'backlog' || parsed.poolMode === 'paused' || parsed.poolMode === 'both'
           ? parsed.poolMode
           : 'both',
       weights: {
         pausedBoost:
-          typeof parsed.weights?.pausedBoost === 'number'
+          typeof parsed.weights?.pausedBoost === 'number' && Number.isFinite(parsed.weights.pausedBoost)
             ? parsed.weights.pausedBoost
             : DEFAULT_PICKER_PREFS.weights.pausedBoost,
         ageBias:
@@ -83,25 +155,31 @@ export function loadPickerPreferences(): PickerPreferences {
             ? parsed.weights.ageBias
             : DEFAULT_PICKER_PREFS.weights.ageBias,
         ageStrength:
-          typeof parsed.weights?.ageStrength === 'number'
+          typeof parsed.weights?.ageStrength === 'number' && Number.isFinite(parsed.weights.ageStrength)
             ? parsed.weights.ageStrength
             : DEFAULT_PICKER_PREFS.weights.ageStrength,
         sunkTimeBoost:
-          typeof parsed.weights?.sunkTimeBoost === 'number'
+          typeof parsed.weights?.sunkTimeBoost === 'number' &&
+          Number.isFinite(parsed.weights.sunkTimeBoost)
             ? parsed.weights.sunkTimeBoost
             : DEFAULT_PICKER_PREFS.weights.sunkTimeBoost,
       },
-      tournamentHistory: Array.isArray(parsed.tournamentHistory) ? parsed.tournamentHistory : [],
+      tournamentHistory: Array.isArray(parsed.tournamentHistory)
+        ? parsed.tournamentHistory.filter(isValidHistoryEntry)
+        : [],
     };
   } catch {
     return DEFAULT_PICKER_PREFS;
   }
 }
 
-export function savePickerPreferences(prefs: PickerPreferences): void {
+export function savePickerPreferences(prefs: PickerPreferences): boolean {
   try {
-    window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    const storage = getStorage();
+    if (!storage) return false;
+    storage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    return true;
   } catch {
-    // Ignore storage quota issues gracefully
+    return false;
   }
 }

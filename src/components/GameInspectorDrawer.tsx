@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { Bookmark, EyeOff, X } from 'lucide-react';
 import { GameEntry } from '../types/hltb';
 import {
@@ -7,6 +7,7 @@ import {
   formatPartialDate,
 } from '../utils/csvParser';
 import { STATUS_COLORS } from '../utils/statusTheme';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface GameInspectorDrawerProps {
   game: GameEntry | null;
@@ -25,14 +26,8 @@ export function GameInspectorDrawer({
   onToggleShortlist,
   onToggleExclude,
 }: GameInspectorDrawerProps) {
-  useEffect(() => {
-    if (!game) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [game, onClose]);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y(Boolean(game), drawerRef, onClose);
 
   if (!game) return null;
 
@@ -61,7 +56,11 @@ export function GameInspectorDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl h-full bg-[#141822] border-l border-[#2D364A] flex flex-col overflow-hidden">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="w-full max-w-xl h-full bg-[#141822] border-l border-[#2D364A] flex flex-col overflow-hidden focus:outline-none"
+      >
         {/* Drawer Header */}
         <div className="px-6 py-5 border-b border-[#2D364A] flex items-start justify-between gap-4 bg-[#1A1F2B]">
           <div className="min-w-0">

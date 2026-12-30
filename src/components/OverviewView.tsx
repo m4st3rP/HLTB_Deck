@@ -103,7 +103,9 @@ export function OverviewView({
             {analytics.completedCount}
           </div>
           <div className="mt-1 text-xs text-[#94A3B8] font-mono tabular-nums">
-            {analytics.completionRatePercent}% finish rate vs retired
+            {analytics.activeAlsoCompletedCount > 0
+              ? `${analytics.completedPrimaryCount} finished + ${analytics.activeAlsoCompletedCount} active · ${analytics.completionRatePercent}%`
+              : `${analytics.completionRatePercent}% finish rate vs retired`}
           </div>
         </div>
 

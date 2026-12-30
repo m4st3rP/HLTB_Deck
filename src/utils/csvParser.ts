@@ -2,12 +2,12 @@ import { GameEntry, ParseResult, PartialDate, PrimaryStatus, StatusFlags } from 
 
 const REQUIRED_HEADERS = ['Title', 'Completed', 'Backlog', 'Paused'];
 
-/**
- * Parses RFC 4180 CSV text with embedded newlines, doubled quotes, and graceful
- * recovery for HLTB's occasional unescaped trailing quote (e.g. `"CICADAMATA"",""`).
- */
-export function parseRawCsvRows(csvText: string): string[][] {
-  const cleaned = csvText.replace(/^\uFEFF/, '');
+export const MAX_CSV_FILE_BYTES = 15 * 1024 * 1024; // 15 MB browser safety guard
+
+function runCsvLexer(cleaned: string, recoverCol0StrayQuote: boolean): {
+  rows: string[][];
+  unclosedQuote: boolean;
+} {
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentField = '';
@@ -24,8 +24,15 @@ export function parseRawCsvRows(csvText: string): string[][] {
         const afterNext = cleaned[i + 2];
         const afterAfterNext = cleaned[i + 3];
 
-        // Recover malformed trailing literal quote before a quoted next cell: `"TITLE"",""`
-        if (next === '"' && afterNext === ',' && afterAfterNext === '"') {
+        // Recover HLTB's occasional unescaped trailing quote in Title (column 0): `"CICADAMATA"",""`
+        // Restricted to column 0 during fallback pass so valid RFC 4180 notes containing `","` are never split.
+        if (
+          recoverCol0StrayQuote &&
+          currentRow.length === 0 &&
+          next === '"' &&
+          afterNext === ',' &&
+          afterAfterNext === '"'
+        ) {
           currentField += '"';
           inQuotes = false;
           i += 2;
@@ -101,7 +108,41 @@ export function parseRawCsvRows(csvText: string): string[][] {
     }
   }
 
-  return rows;
+  return { rows, unclosedQuote: inQuotes };
+}
+
+/**
+ * Parses RFC 4180 CSV text with embedded newlines and doubled quotes.
+ * Uses a strict RFC 4180 pass first so valid quoted fields containing `","`
+ * (such as dialogue or JSON inside Notes) are never corrupted. If any row has a
+ * column-count mismatch or unclosed quote, retries with targeted column-0
+ * recovery for HLTB's occasional unescaped trailing title quote (`"TITLE"",""`).
+ */
+export function parseRawCsvRows(csvText: string): string[][] {
+  const cleaned = csvText.replace(/^\uFEFF/, '');
+  const strict = runCsvLexer(cleaned, false);
+  if (strict.rows.length <= 1) {
+    return strict.rows;
+  }
+
+  const headerLen = strict.rows[0].length;
+  const strictMismatches = strict.rows.filter((r) => r.length !== headerLen).length;
+  if (!strict.unclosedQuote && strictMismatches === 0) {
+    return strict.rows;
+  }
+
+  const recovered = runCsvLexer(cleaned, true);
+  const recoveredMismatches = recovered.rows.filter((r) => r.length !== headerLen).length;
+
+  // Prefer recovered output only when it improves structural alignment
+  if (
+    recoveredMismatches < strictMismatches ||
+    (recoveredMismatches === strictMismatches && !recovered.unclosedQuote && strict.unclosedQuote)
+  ) {
+    return recovered.rows;
+  }
+
+  return strict.rows;
 }
 
 /**
@@ -112,19 +153,19 @@ export function parseDurationSeconds(value: string | undefined): number {
   if (!value) return 0;
   const trimmed = value.trim();
   if (!trimmed || trimmed === '--') return 0;
-  const parts = trimmed.split(':').map((p) => Number.parseInt(p, 10));
-  if (parts.some((n) => Number.isNaN(n) || n < 0)) return 0;
-  if (parts.length === 3) {
-    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  const parts = trimmed.split(':');
+  if (parts.length !== 2 && parts.length !== 3) return 0;
+  if (parts.some((p) => !/^\d+$/.test(p))) return 0;
+  const nums = parts.map((p) => Number.parseInt(p, 10));
+  if (nums.length === 3) {
+    return nums[0] * 3600 + nums[1] * 60 + nums[2];
   }
-  if (parts.length === 2) {
-    return parts[0] * 3600 + parts[1] * 60;
-  }
-  return 0;
+  return nums[0] * 3600 + nums[1] * 60;
 }
 
 /**
- * Parses HLTB dates including partial dates like "2019-04-00" or "2015-00-00".
+ * Parses HLTB dates including partial dates like "2019-04-00" or "2015-00-00",
+ * validating calendar days (e.g., rejecting impossible dates like 2025-02-31).
  */
 export function parsePartialDate(value: string | undefined): PartialDate {
   const raw = (value ?? '').trim();
@@ -146,7 +187,17 @@ export function parsePartialDate(value: string | undefined): PartialDate {
   }
 
   const validMonth = month >= 1 && month <= 12 ? month : null;
-  const validDay = validMonth !== null && day >= 1 && day <= 31 ? day : null;
+  let validDay: number | null = null;
+  if (validMonth !== null && day >= 1 && day <= 31) {
+    const probe = new Date(Date.UTC(year, validMonth - 1, day));
+    if (
+      probe.getUTCFullYear() === year &&
+      probe.getUTCMonth() === validMonth - 1 &&
+      probe.getUTCDate() === day
+    ) {
+      validDay = day;
+    }
+  }
 
   const precision =
     validMonth !== null && validDay !== null
@@ -170,7 +221,13 @@ export function parsePartialDate(value: string | undefined): PartialDate {
 export function parseTimestampMs(value: string | undefined): number | null {
   const trimmed = (value ?? '').trim();
   if (!trimmed) return null;
-  const isoCandidate = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T') + 'Z';
+  let isoCandidate = trimmed;
+  if (!isoCandidate.includes('T')) {
+    isoCandidate = isoCandidate.replace(' ', 'T');
+  }
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoCandidate)) {
+    isoCandidate += 'Z';
+  }
   const parsed = Date.parse(isoCandidate);
   return Number.isNaN(parsed) ? null : parsed;
 }
@@ -234,7 +291,35 @@ export function formatDaysAgo(days: number | null): string {
   const years = Math.floor(days / 365.25);
   const remMonths = Math.floor((days - years * 365.25) / 30.4375);
   if (remMonths === 0) return `${years}y`;
-  return `${years}y ${remMonths}m`;
+  return `${years}y ${remMonths}mo`;
+}
+
+export async function readAndParseCsvFile(file: File): Promise<{
+  rawText: string;
+  fileName: string;
+  parsed: ParseResult;
+}> {
+  if (
+    !file.name.toLowerCase().endsWith('.csv') &&
+    !file.type.includes('csv') &&
+    !file.type.includes('text')
+  ) {
+    throw new Error('Please select a valid .csv export file from HowLongToBeat.');
+  }
+
+  if (file.size > MAX_CSV_FILE_BYTES) {
+    throw new Error(
+      `This file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Please select a HowLongToBeat CSV under 15 MB.`
+    );
+  }
+
+  const rawText = await file.text();
+  const parsed = parseHltbCsv(rawText);
+  if (parsed.games.length === 0) {
+    throw new Error('No game rows were found in this CSV file.');
+  }
+
+  return { rawText, fileName: file.name, parsed };
 }
 
 export function parseHltbCsv(csvText: string): ParseResult {
@@ -245,7 +330,11 @@ export function parseHltbCsv(csvText: string): ParseResult {
 
   const headers = rawRows[0].map((h) => h.trim());
   const headerMap = new Map<string, number>();
-  headers.forEach((h, idx) => headerMap.set(h, idx));
+  headers.forEach((h, idx) => {
+    if (!headerMap.has(h)) {
+      headerMap.set(h, idx);
+    }
+  });
 
   const missingHeaders = REQUIRED_HEADERS.filter((req) => !headerMap.has(req));
   if (missingHeaders.length > 0) {
@@ -303,18 +392,21 @@ export function parseHltbCsv(csvText: string): ParseResult {
     const coOpSeconds = parseDurationSeconds(get(row, 'Co-Op'));
     const multiPlayerSeconds = parseDurationSeconds(get(row, 'Multi-Player'));
 
-    // Primary playtime: Progress if recorded, otherwise best logged completion/MP time
-    const fallbackSeconds = Math.max(
+    // Take the highest logged playtime across Progress and all completion/MP/speedrun categories
+    // so short replay Progress timers never overwrite a completed campaign's full hours.
+    const effectivePlaytimeSeconds = Math.max(
+      progressSeconds,
       mainStorySeconds,
       mainPlusSidesSeconds,
       completionistSeconds,
       multiPlayerSeconds,
-      coOpSeconds
+      coOpSeconds,
+      speedAnySeconds,
+      speed100Seconds
     );
-    const effectivePlaytimeSeconds = progressSeconds > 0 ? progressSeconds : fallbackSeconds;
 
     const reviewRaw = get(row, 'Review').trim();
-    const parsedScore = Number.parseInt(reviewRaw, 10);
+    const parsedScore = /^\d+$/.test(reviewRaw) ? Number.parseInt(reviewRaw, 10) : Number.NaN;
     const reviewScore =
       !Number.isNaN(parsedScore) && parsedScore > 0 && parsedScore <= 100 ? parsedScore : null;
 
@@ -346,7 +438,12 @@ export function parseHltbCsv(csvText: string): ParseResult {
         speed100Notes
     );
 
-    const id = `${title.toLowerCase()}__${platform.toLowerCase()}__${addedAt || r}`;
+    const startDate = parsePartialDate(get(row, 'Start Date'));
+    const completionDate = parsePartialDate(get(row, 'Completion Date'));
+
+    // Deterministic anchor independent of CSV row index so saved shortlists/exclusions survive re-imports
+    const idAnchor = addedAt || completionDate.raw || startDate.raw || 'nodate';
+    const id = `${title.toLowerCase()}__${platform.toLowerCase()}__${idAnchor}`;
 
     rawGames.push({
       id,
@@ -358,8 +455,8 @@ export function parseHltbCsv(csvText: string): ParseResult {
       primaryStatus,
       activeFlagNames,
       retiredNotes,
-      startDate: parsePartialDate(get(row, 'Start Date')),
-      completionDate: parsePartialDate(get(row, 'Completion Date')),
+      startDate,
+      completionDate,
       playthrough: get(row, 'Playthrough').trim(),
       progressSeconds,
       mainStorySeconds,
@@ -391,7 +488,7 @@ export function parseHltbCsv(csvText: string): ParseResult {
   const referenceTimestamp = Math.max(maxTimestamp, Date.now());
   const msPerDay = 86_400_000;
 
-  // Ensure deterministic unique IDs even if identical title+platform+addedAt occur
+  // Ensure deterministic unique IDs even if identical title+platform+anchor occur
   const seenIds = new Map<string, number>();
   const games: GameEntry[] = rawGames.map((g) => {
     const count = seenIds.get(g.id) ?? 0;
